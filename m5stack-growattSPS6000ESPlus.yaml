@@ -1,6 +1,6 @@
 substitutions:
-  skip_updates_medium: 0 # 14 # 30sec
-  skip_updates_slow: 0 # 29 # 60sec
+  skip_updates_medium: 0 # 30sec
+  skip_updates_slow: 0 # 60sec
   skip_updates_static: 60 # 120sec
 
 esphome:
@@ -74,7 +74,6 @@ sensor:
     value_type: U_WORD
     state_class: measurement
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
   # PV1 voltage: addr 1
   # Solar panel 1 input voltage measurement, scale 0.1V (e.g. 330 = 33.0V)
@@ -265,7 +264,6 @@ sensor:
     device_class: battery
     state_class: measurement
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
   # DC bus voltage: addr 19
   # Internal DC bus voltage (intermediate circuit), scale 0.1V
@@ -298,7 +296,6 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # AC input frequency: addr 21
   # Grid/generator input frequency, scale 0.01Hz (e.g. 5998 = 59.98Hz)
@@ -315,7 +312,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.01
-    skip_updates: ${skip_updates_medium}
 
   # Inverter AC output voltage, scale 0.1V
   - platform: modbus_controller
@@ -425,7 +421,6 @@ sensor:
     unit_of_measurement: "V"
     device_class: voltage
     state_class: measurement
-    skip_updates: ${skip_updates_medium}
 
   # Bat_Volt_DSP: addr 29 - return 0
   # Battery voltage DSP reading, scale 0.01V, typically returns 0 for SPF 6000 ES Plus
@@ -443,7 +438,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.01
-    skip_updates: ${skip_updates_medium}
 
   # Time total H: addr 30 (HI), 31 (LO) - inverter total runtime
   # Total inverter operating time, 32-bit value, scale 0.5 seconds
@@ -461,7 +455,6 @@ sensor:
     unit_of_measurement: "h"
     state_class: total_increasing
     accuracy_decimals: 1
-    skip_updates: ${skip_updates_medium}
 
   # Buck1_NTC: addr 32
   # MPPT1 temperature sensor (Buck1 NTC), scale 0.1°C
@@ -619,7 +612,7 @@ sensor:
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_slow}
+    skip_updates: ${skip_updates_medium}
 
   # Energy counters and system currents (registers 45–89)
   # Reserved Registers (45-47)
@@ -675,7 +668,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Epv1_total: addr 50(HI), 51(LO) - total energy from pv1+pv2 (not pv1 only)
   # Total PV energy generated lifetime (PV1+PV2 combined), 32-bit value, scale 0.1kWh
@@ -692,7 +684,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Epv2_today: addr 52(HI), 53(LO) - (not works for spf6000ESplus)
   # PV2 energy generated today, 32-bit value, scale 0.01kWh (unused in SPF 6000 ES Plus)
@@ -710,7 +701,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.01
-    skip_updates: ${skip_updates_medium}
 
   # Epv2_total: addr 54(HI), 55(LO) - (not works for spf6000ESplus)
   # PV2 energy generated lifetime, 32-bit value, scale 0.01kWh (unused in SPF 6000 ES Plus)
@@ -728,7 +718,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.01
-    skip_updates: ${skip_updates_medium}
 
   # Eac_charge_today: addr 56(HI), 57(LO)
   # Energy charged from grid to battery today, 32-bit value, scale 0.1kWh
@@ -745,7 +734,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Eac_charge_total: addr 58(HI), 59(LO)
   # Energy charged from grid to battery lifetime, 32-bit value, scale 0.1kWh
@@ -762,7 +750,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Ebat_discharge_today: addr 60(HI), 61(LO)
   # Energy discharged from battery today, 32-bit value, scale 0.1kWh
@@ -779,7 +766,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Ebat_discharge_total: addr 62(HI), 63(LO)
   # Energy discharged from battery lifetime, 32-bit value, scale 0.1kWh
@@ -796,7 +782,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Eac_discharge_today: addr 64(HI), 65(LO)
   # Energy delivered to AC load today (inverter output), 32-bit value, scale 0.1kWh
@@ -813,7 +798,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
   # Eac_discharge_total: addr 66(HI), 67(LO)
   # Energy delivered to AC load lifetime (inverter output), 32-bit value, scale 0.1kWh
@@ -830,7 +814,6 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
 
 
   # ACChrCurr: AC Charging Current (addr 68): Current flow from grid to battery, scale 0.1A
@@ -990,6 +973,7 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+    skip_updates: ${skip_updates_slow}
 
   # TotalDisChgCurr: Total discharge current from battery, scale 0.1A
   - platform: modbus_controller
@@ -1005,6 +989,7 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+    skip_updates: ${skip_updates_slow}
 
   # These registers may duplicate earlier energy counters or provide parallel system data
   # Eop_dischrToday: Output discharge energy today (alternative to AC discharge), 32-bit value, scale 0.1kWh
@@ -1021,7 +1006,7 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
+    skip_updates: ${skip_updates_slow}
 
   # Discharge energy total (alternative to AC discharge), 32‑bit (87–88), ×0.1 kWh.
   - platform: modbus_controller
@@ -1037,7 +1022,7 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_medium}
+    skip_updates: ${skip_updates_slow}
 
   # ParaChgCurr: Parallel Charge Current (addr 89): Total charging current in parallel systems
   # ParaChgCurr: addr 90 (duplicate?)
