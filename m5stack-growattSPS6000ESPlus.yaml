@@ -1107,3 +1107,19 @@ sensor:
     value_type: U_WORD
     accuracy_decimals: 0
     skip_updates: ${skip_updates_static}
+
+
+number:
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: maximum_ac_charge_current
+    name: "Maximum AC charge current"
+    address: 38
+    register_type: holding
+    value_type: U_WORD
+    use_write_multiple: true
+    unit_of_measurement: "A"
+    device_class: current
+    min_value: 10
+    max_value: 80
+    step: 10

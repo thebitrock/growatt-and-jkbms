@@ -3652,6 +3652,20 @@ select:
 #             uint16_t a = id(bms2_lcd_buzzer_trigger_source_DRY1Trigger).state;
 #             return ((a * 0x0100) + x);
 
+# number:
+#   - platform: modbus_controller
+#     modbus_controller_id: bms2
+#     name: "Set Balanced start voltage (mV)"
+#     id: bms2_start_balance_write
+#     register_type: holding
+#     address: 4228  # 0x1084
+#     value_type: U_DWORD
+#     response_size: 4
+#     min_value: 3000
+#     max_value: 3600
+#     step: 10
+#     mode: box
+
 text_sensor:
   - platform: modbus_controller
     modbus_controller_id: bms1
