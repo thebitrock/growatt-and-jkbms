@@ -1,14 +1,8 @@
-substitutions:
-  skip_updates_medium: 0 # 30sec
-  skip_updates_slow: 0 # 60sec
-  skip_updates_static: 60 # 120sec
-
 esphome:
-  name: growatt
+  name: "growatt"
   comment: "Growatt SPF 6000 ES Plus ←RS485→ Atom Lite + ATOMIC RS485 Base"
-  min_version: 2025.9.1
+  min_version: 2025.12.3
   name_add_mac_suffix: false
-
 
 esp32:
   board: m5stack-atom # Atom Lite
@@ -33,38 +27,24 @@ wifi:
 uart:
   - id: rs485_uart
     baud_rate: 9600 # Growatt 9600 8N1
+    rx_buffer_size: 384
     tx_pin: GPIO19 # ATOMIC RS485 Base: TX=19
     rx_pin: GPIO22 # ATOMIC RS485 Base: RX=22
 
 modbus:
   - id: rs485
     uart_id: rs485_uart
-
-mqtt:
-  broker: !secret mqtt_host
-  username: !secret mqtt_username
-  password: !secret mqtt_password
-  id: mqtt_client
+    send_wait_time: 250ms  # as before ESPHome 2026.7 (new default 2 s)
+    turnaround_time: 300ms # the gap between requests; replaces command_throttle
 
 modbus_controller:
   - id: growatt
     address: 1 # Slave 1
     modbus_id: rs485
-    update_interval: 3s
-    command_throttle: 100ms
-    offline_skip_updates: 0
+    update_interval: 7s
 
 sensor:
-  # ==============================================================================
-  # READ REGISTERS - Sensors for reading data from the inverter (sorted by address)
-  # ==============================================================================
-
-  # Status and Control Registers (0-2)
-  # System Status: Operating mode codes (0=Standby, 1=PV+Grid Discharge, 2=Discharge,
-  # 3=Fault, 4=Flash, 5=PV charge, 6=AC charge, 7=Combine charge, etc.)
   # System status code: addr 0
-  # Inverter operating mode: 0=Standby, 1=PV+Grid Discharge, 2=Discharge, 3=Fault,
-  # 4=Flash, 5=PV charge, 6=AC charge, 7=Combine charge, 8=Combine+Bypass, etc.
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: system_status_code
@@ -76,7 +56,6 @@ sensor:
     accuracy_decimals: 0
 
   # PV1 voltage: addr 1
-  # Solar panel 1 input voltage measurement, scale 0.1V (e.g. 330 = 33.0V)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv1_voltage
@@ -92,7 +71,6 @@ sensor:
       - multiply: 0.1
 
   # PV2 voltage: addr 2
-  # Solar panel 2 input voltage measurement, scale 0.1V (returns 0 if single MPPT)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv2_voltage
@@ -107,11 +85,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # PV Input Power and Current Registers (3-8)
-  # PV Voltage (addr 1-2): Scale 0.1V, PV Power (addr 3-6): 32-bit values, scale 0.1W
-  # Buck Current (addr 7-8): DC-DC converter current for PV1/PV2, scale 0.1A
   # PV1 power: addr 3(HI), 4(LO) (need test)
-  # Solar panel 1 active power output, 32-bit value, scale 0.1W
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv1_power
@@ -127,7 +101,6 @@ sensor:
       - multiply: 0.1
 
   # PV2 power: addr 5(HI), 6(LO) (need test)
-  # Solar panel 2 active power output, 32-bit value, scale 0.1W
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv2_power
@@ -143,7 +116,6 @@ sensor:
       - multiply: 0.1
 
   # PV1 buck current Buck1Curr: addr 7
-  # DC-DC converter 1 charging current from PV1, scale 0.1A (e.g. 123 = 12.3A)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv1_buck_current_a
@@ -159,7 +131,6 @@ sensor:
       - multiply: 0.1
 
   # PV2 buck current Buck2Curr: addr 8
-  # DC-DC converter 2 charging current from PV2, scale 0.1A (0 if single MPPT)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv2_buck_current
@@ -174,8 +145,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # AC Output Power and Load Registers (9-16)
-  # Inverter AC output active power to load, 32-bit value, scale 0.1W
+  # AC output power: addr 9(HI), 10(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_output_power
@@ -190,7 +160,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Output Apparent Power (addr 11-12): 32-bit, scale 0.1VA
+  # +AC output VA: addr 11(HI), 12(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_output_apparent_power
@@ -205,7 +175,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # AC charging power from grid to battery, 32-bit value, scale 0.1W
+  # AC charge power: addr 13(HI), 14(LO) - (need test)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_charge_power
@@ -220,23 +190,26 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Undefined: addr 15(HI), 16(LO)
-  # Unknown/reserved register pair, purpose unclear for SPF 6000 ES Plus
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: read_15_16
-    name: "Read 15_16 U_DWORD"
-    address: 15
-    internal: true
-    register_type: read
-    value_type: U_DWORD
-    state_class: measurement
-    accuracy_decimals: 1
-    filters:
-      - multiply: 0.1
+  # - platform: modbus_controller
+  #   modbus_controller_id: growatt
+  #   name: "AC frequency"
+  #   address: 14
+  #   register_type: read
+  #   value_type: U_WORD
+  #   unit_of_measurement: "Hz"
+  #   device_class: frequency
+  #   state_class: measurement
+  #   accuracy_decimals: 2
+  #   filters:
+  #     - multiply: 0.01
 
-  # Battery voltage: addr 17
-  # Main battery voltage measurement, scale 0.01V for high precision (e.g. 5213 = 52.13V)
+  # AC charge VA 15-16
+  # - name: ac_charge_va_VA
+  #   address: 15
+  #   table: input
+  #   type: uint32
+
+  # DcDc Temp
   - platform: modbus_controller
     modbus_controller_id: growatt
     name: "Battery voltage"
@@ -251,8 +224,6 @@ sensor:
     filters:
       - multiply: 0.01
 
-  # Battery SOC: addr 18
-  # Battery State of Charge percentage, range 0-100%
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_soc
@@ -265,8 +236,6 @@ sensor:
     state_class: measurement
     accuracy_decimals: 0
 
-  # DC bus voltage: addr 19
-  # Internal DC bus voltage (intermediate circuit), scale 0.1V
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: dc_bus_voltage
@@ -281,8 +250,6 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # AC input voltage: addr 20
-  # Grid/generator input voltage measurement, scale 0.1V (e.g. 2345 = 234.5V)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_input_voltage
@@ -297,8 +264,6 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # AC input frequency: addr 21
-  # Grid/generator input frequency, scale 0.01Hz (e.g. 5998 = 59.98Hz)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_input_frequency
@@ -313,7 +278,6 @@ sensor:
     filters:
       - multiply: 0.01
 
-  # Inverter AC output voltage, scale 0.1V
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_output_voltage
@@ -328,8 +292,6 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # AC output frequency: addr 23
-  # Inverter AC output frequency, scale 0.01Hz (duplicate of addr 14)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_output_frequency
@@ -344,25 +306,8 @@ sensor:
     filters:
       - multiply: 0.01
 
-  # Temperature and Load Monitoring (24-35)
-
-  # Output DC voltage: addr 24 - always 2 for spf6000ESplus?
-  # DC output voltage (if available), typically unused in SPF models
-  - platform: modbus_controller
-    internal: true
-    modbus_controller_id: growatt
-    id: output_dc_voltage
-    name: "Output DC voltage"
-    address: 24
-    register_type: read
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 1
-
-  # InvTemp: addr 25
-  # Inverter main power module temperature, scale 0.1°C (e.g. 350 = 35.0°C)
+  # Output DC voltage 24
+  # InvTemp 25
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: inverter_temperature
@@ -377,8 +322,6 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # DcDc Temp: addr 26
-  # DC-DC converter (PV charging module) temperature, scale 0.1°C
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: dc_dc_temperature
@@ -393,8 +336,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # LoadPercent: addr 27 scale 0.1%, range 0.0-100.0%
-  # Current load as percentage of inverter capacity, scale 0.1% (e.g. 255 = 25.5%)
+  # Load percent 27
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: load_percent
@@ -408,56 +350,11 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Bat_s_Volt: addr 28 - return 0
-  # Battery port voltage (DSP measurement), typically returns 0 for SPF 6000 ES Plus
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    name: "Battery port voltage"
-    id: battery_port_voltage
-    internal: true
-    address: 28
-    register_type: read
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
+  # Battery-port volt (DSP) 28
+  # Bat_Volt_DSP 29
+  # Time total H30-L31
 
-  # Bat_Volt_DSP: addr 29 - return 0
-  # Battery voltage DSP reading, scale 0.01V, typically returns 0 for SPF 6000 ES Plus
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    name: "Battery voltage DSP"
-    id: battery_voltage_dsp
-    internal: true
-    address: 29
-    register_type: read
-    value_type: U_WORD
-    unit_of_measurement: "V"
-    device_class: voltage
-    state_class: measurement
-    accuracy_decimals: 2
-    filters:
-      - multiply: 0.01
-
-  # Time total H: addr 30 (HI), 31 (LO) - inverter total runtime
-  # Total inverter operating time, 32-bit value, scale 0.5 seconds
-  # Formula: ((Time_total_H << 16) | Time_total_L) * 0.5 seconds
-  # Step = 0.5 seconds, converted to hours by dividing by 3600
-  # NOTE: Returns 0 - possibly not supported by SPF 6000 ES Plus or resets on power cycle
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: total_running_time_hours
-    internal: true
-    name: "Total running time hours"
-    address: 30
-    register_type: read
-    value_type: U_DWORD
-    unit_of_measurement: "h"
-    state_class: total_increasing
-    accuracy_decimals: 1
-
-  # Buck1_NTC: addr 32
-  # MPPT1 temperature sensor (Buck1 NTC), scale 0.1°C
+  # Buck1_NTC 32
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: mppt1_temperature
@@ -472,8 +369,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Buck2_NTC: addr 33
-  # MPPT2 temperature sensor (Buck2 NTC), scale 0.1°C (0 if single MPPT)
+  # Buck2_NTC 33
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: mppt2_temperature
@@ -488,8 +384,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # OP_Curr: addr 34
-  # AC output current (load current), scale 0.1A (e.g. 25 = 2.5A)
+  # OP_Curr 34
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_output_current
@@ -504,8 +399,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Inv_Curr: addr 35
-  # DC current from battery to inverter, scale 0.1A (positive during discharge)
+  # Inv_Curr 35
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_to_inverter_current
@@ -521,7 +415,6 @@ sensor:
       - multiply: 0.1
 
   # AC_InWatt: addr 36(HI), 37(LO) (need test)
-  # AC input power from grid (for charging or bypass), 32-bit value, scale 0.1W
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_input_power
@@ -536,8 +429,30 @@ sensor:
     filters:
       - multiply: 0.1
 
+  # MaxChargeCurr: holding 34. With the BMS on CAN it is not a setting: it follows
+  # what the batteries allow (seen 95, 100, 190 A within a minute) - read only.
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: maximum_charge_current
+    name: "Maximum charge current"
+    address: 34
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 0
+
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: battery_type_code
+    name: "Battery type code"
+    address: 39
+    register_type: holding
+    value_type: U_WORD
+    accuracy_decimals: 0
+
   # AC_InVA: addr 38(HI), 39(LO) (need test)
-  # AC input apparent power from grid, 32-bit value, scale 0.1VA
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_input_apparent_power
@@ -552,9 +467,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Fault Bits: addr 40
-  # 16-bit fault status field: bit1=Over Temperature, bit2=Bat Voltage High,
-  # bit3=Bat Voltage Low, bit4=Output short, bit5=Output voltage high, etc.
+  # Fault Bits 40
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: fault_bits
@@ -563,11 +476,8 @@ sensor:
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
-  # Warn Bits: addr 41
-  # 16-bit warning status field (low): bit0=Fan lock, bit1=Battery over charge,
-  # bit2=Battery low, bit3=Over load, bit4=Output power derating, etc.
+  # Warn Bits 41
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: warning_bits
@@ -576,10 +486,7 @@ sensor:
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
-  # Fault Code: addr 42
-  # Numeric fault code for active critical errors (0 = no fault)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: fault_code
@@ -588,10 +495,7 @@ sensor:
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
-  # Warning Code: addr 43
-  # Numeric warning code for active warnings (0 = no warning)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: warning_code
@@ -600,10 +504,7 @@ sensor:
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
-  # DSP firmware: addr 44
-  # Device Type Code (DTC) for model identification (034xx for SPF 3-5K series)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: dsp_firmware
@@ -612,49 +513,8 @@ sensor:
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
-    skip_updates: ${skip_updates_medium}
 
-  # Energy counters and system currents (registers 45–89)
-  # Reserved Registers (45-47)
-
-  # Check Step: addr 45
-  # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   id: check_step
-  #   internal: true
-  #   name: "Check step"
-  #   address: 45
-  #   register_type: read
-  #   value_type: U_WORD
-  #   accuracy_decimals: 0
-  #   skip_updates: ${skip_updates_medium}
-
-  # Production Line Mode: addr 46
-  # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   id: production_line_mode
-  #   internal: true
-  #   name: "Production line mode"
-  #   address: 46
-  #   register_type: read
-  #   value_type: U_WORD
-  #   accuracy_decimals: 0
-  #   skip_updates: ${skip_updates_medium}
-
-  # ConstantPowerOKFlag: addr 47
-  # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   id: constant_power_ok_flag
-  #   internal: true
-  #   name: "Constant power OK flag"
-  #   address: 47
-  #   register_type: read
-  #   value_type: U_WORD
-  #   accuracy_decimals: 0
-  #   skip_updates: ${skip_updates_medium}
-
-  # Epv1_today: addr 48(HI), 49(LO) - today energy from pv1+pv2 (not pv1 only)
-  # Total PV energy generated today (PV1+PV2 combined), 32-bit value, scale 0.1kWh
+  # +Epv1_today: addr 48(HI), 49(LO) - today energy from pv1+pv2 (not pv1 only)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv_energy_today
@@ -669,8 +529,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Epv1_total: addr 50(HI), 51(LO) - total energy from pv1+pv2 (not pv1 only)
-  # Total PV energy generated lifetime (PV1+PV2 combined), 32-bit value, scale 0.1kWh
+  # +Epv1_total: addr 50(HI), 51(LO) - total energy from pv1+pv2 (not pv1 only)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: pv_energy_total
@@ -686,57 +545,23 @@ sensor:
       - multiply: 0.1
 
   # Epv2_today: addr 52(HI), 53(LO) - (not works for spf6000ESplus)
-  # PV2 energy generated today, 32-bit value, scale 0.01kWh (unused in SPF 6000 ES Plus)
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: pv2_energy_today_kwh
-    internal: true
-    name: "PV2 energy today"
-    address: 52
-    register_type: read
-    value_type: U_DWORD
-    unit_of_measurement: "kWh"
-    device_class: energy
-    state_class: total_increasing
-    accuracy_decimals: 2
-    filters:
-      - multiply: 0.01
-
+  # - platform: modbus_controller
+  #   modbus_controller_id: growatt
+  #   id: pv2_energy_today_kwh
+  #   name: "PV2 energy today"
+  #   address: 52
+  #   register_type: read
+  #   value_type: U_DWORD
+  #   unit_of_measurement: "kWh"
+  #   device_class: energy
+  #   state_class: total_increasing
+  #   accuracy_decimals: 2
+  #   filters:
+  #     - multiply: 0.01
   # Epv2_total: addr 54(HI), 55(LO) - (not works for spf6000ESplus)
-  # PV2 energy generated lifetime, 32-bit value, scale 0.01kWh (unused in SPF 6000 ES Plus)
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: pv2_energy_total_kwh
-    internal: true
-    name: "PV2 energy total"
-    address: 54
-    register_type: read
-    value_type: U_DWORD
-    unit_of_measurement: "kWh"
-    device_class: energy
-    state_class: total_increasing
-    accuracy_decimals: 2
-    filters:
-      - multiply: 0.01
-
   # Eac_charge_today: addr 56(HI), 57(LO)
-  # Energy charged from grid to battery today, 32-bit value, scale 0.1kWh
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: ac_charge_energy_today
-    name: "AC charge energy today"
-    address: 56
-    register_type: read
-    value_type: U_DWORD
-    unit_of_measurement: "kWh"
-    device_class: energy
-    state_class: measurement
-    accuracy_decimals: 2
-    filters:
-      - multiply: 0.1
 
-  # Eac_charge_total: addr 58(HI), 59(LO)
-  # Energy charged from grid to battery lifetime, 32-bit value, scale 0.1kWh
+  # +Eac_charge_total: addr 58(HI), 59(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_charge_energy_total
@@ -751,8 +576,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Ebat_discharge_today: addr 60(HI), 61(LO)
-  # Energy discharged from battery today, 32-bit value, scale 0.1kWh
+  # +Ebat_discharge_today: addr 60(HI), 61(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_discharge_energy_today
@@ -767,8 +591,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Ebat_discharge_total: addr 62(HI), 63(LO)
-  # Energy discharged from battery lifetime, 32-bit value, scale 0.1kWh
+  # +Ebat_discharge_total: addr 62(HI), 63(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_discharge_energy_total
@@ -783,8 +606,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Eac_discharge_today: addr 64(HI), 65(LO)
-  # Energy delivered to AC load today (inverter output), 32-bit value, scale 0.1kWh
+  # +Eac_discharge_today: addr 64(HI), 65(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_discharge_energy_today
@@ -799,8 +621,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Eac_discharge_total: addr 66(HI), 67(LO)
-  # Energy delivered to AC load lifetime (inverter output), 32-bit value, scale 0.1kWh
+  # +Eac_discharge_total: addr 66(HI), 67(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_discharge_energy_total
@@ -815,9 +636,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-
-  # ACChrCurr: AC Charging Current (addr 68): Current flow from grid to battery, scale 0.1A
-  # Current flowing from grid to battery during AC charging, scale 0.1A
+  # ACChrCurr: addr 68 - AC Charging Battery Current (need test)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: ac_charging_battery_current
@@ -832,39 +651,9 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # AC_DischrWatt: Power discharged to grid (reverse power flow), 32-bit signed, scale 0.1W (typically 0 for off-grid)
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: ac_discharging_power
-    internal: true
-    name: "AC discharging power"
-    address: 69
-    register_type: read
-    value_type: S_DWORD
-    unit_of_measurement: "W"
-    device_class: power
-    state_class: measurement
-    accuracy_decimals: 1
-    filters:
-      - multiply: 0.1
-
-  # AC_DischrVA: Apparent power discharged to grid, 32-bit signed, scale 0.1VA (typically 0 for off-grid)
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: ac_discharging_apparent_power
-    internal: true
-    name: "AC discharging apparent power"
-    address: 71
-    register_type: read
-    value_type: S_DWORD
-    unit_of_measurement: "VA"
-    device_class: power
-    state_class: measurement
-    accuracy_decimals: 1
-    filters:
-      - multiply: 0.1
-
-  # Bat_DischrWatt: Battery discharge power (power flowing from battery), 32-bit signed, scale 0.1W
+  # AC_DischrWatt: addr 69(HI), 70(LO) - (for on-grid model?)
+  # AC_DischrVA: addr 71(HI), 72(LO) - (for on-grid model?)
+  # +Bat_DischrWatt: addr 73(HI), 74(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_discharging_power
@@ -879,7 +668,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Bat_DischrVA: Battery discharge apparent power, 32-bit signed, scale 0.1VA
+  # +Bat_DischrVA: addr 75(HI), 76(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_discharging_apparent_power
@@ -894,7 +683,7 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # Net battery power: positive=discharge, negative=charge, 32-bit signed, scale 0.1W
+  # +Battery power: addr 77(HI), 78(LO)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: battery_power
@@ -909,29 +698,10 @@ sensor:
     filters:
       - multiply: 0.1
 
-  # uwSlaveExistCnt: addr 79 - number of parallel units (1-4)
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: parallel_units
-    internal: true
-    name: "Parallel units"
-    address: 79
-    register_type: read
-    value_type: U_WORD
-    accuracy_decimals: 0
+  # 79 uwSlaveExistCnt
+  # 80 BatOverCharge
 
-  # BatOverCharge: addr 80 - always 0?
-  - platform: modbus_controller
-    modbus_controller_id: growatt
-    id: battery_overcharge
-    internal: true
-    name: "Battery overcharge"
-    address: 80
-    register_type: read
-    value_type: U_WORD
-    accuracy_decimals: 0
-
-  # MpptFanSpeed: MPPT cooling fan speed percentage, range 0-100%
+  # +MpptFanSpeed: addr 81
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: mppt_fan_speed
@@ -945,7 +715,7 @@ sensor:
     filters:
       - multiply: 1
 
-  # InvFanSpeed: Inverter cooling fan speed percentage, range 0-100%
+  # +InvFanSpeed: addr 82
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: inv_fan_speed
@@ -959,7 +729,7 @@ sensor:
     filters:
       - multiply: 1
 
-  # TotalChgCurr: Total charging current to battery from all sources (PV+AC), scale 0.1A
+  # +TotalChgCurr: addr 83
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: total_charge_current
@@ -973,9 +743,8 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_slow}
 
-  # TotalDisChgCurr: Total discharge current from battery, scale 0.1A
+  # +TotalDisChgCurr: addr 84
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: total_discharge_current
@@ -989,10 +758,8 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_slow}
 
-  # These registers may duplicate earlier energy counters or provide parallel system data
-  # Eop_dischrToday: Output discharge energy today (alternative to AC discharge), 32-bit value, scale 0.1kWh
+  # Eop_dischrToday: addr 85(HI), 86(LO) - (need test)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: discharge_energy_today
@@ -1006,9 +773,8 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_slow}
 
-  # Discharge energy total (alternative to AC discharge), 32‑bit (87–88), ×0.1 kWh.
+  # Eop_dischrTotal: addr 87(HI), 88(LO) - (need test)
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: discharge_energy_total
@@ -1022,94 +788,177 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
-    skip_updates: ${skip_updates_slow}
 
-  # ParaChgCurr: Parallel Charge Current (addr 89): Total charging current in parallel systems
-  # ParaChgCurr: addr 90 (duplicate?)
+  # Generator: input 92-97 by the off-grid protocol V0.26 (EGen today/total, power, voltage).
+  # The layout holds here: "today" read 3.5 kWh right after the 38-minute run of 2026-12-12.
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: generator_energy_today
+    name: "Generator energy today"
+    address: 92
+    register_type: read
+    value_type: U_DWORD
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
 
-  # ParaDischgCurr: addr 91 - Total paralleling discharge current
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: generator_energy_total
+    name: "Generator energy total"
+    address: 94
+    register_type: read
+    value_type: U_DWORD
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
 
-  # Battery Current: addr 92 - BMS reading battery current (always 429.4 - what is it?)
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: generator_power
+    name: "Generator power"
+    address: 96
+    register_type: read
+    value_type: U_WORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # its own request: if the inverter does not know 97, the block 92-96 still answers
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: generator_voltage
+    name: "Generator voltage"
+    address: 97
+    reuse_previous_range: false
+    register_type: read
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
   # - platform: modbus_controller
   #   modbus_controller_id: growatt
-  #   name: "Battery current"
-  #   address: 92
-  #   register_type: read
-  #   value_type: S_WORD
+  #   id: maximum_ac_charge_current
+  #   name: "Maximum AC charge current"
+  #   address: 38
+  #   register_type: holding
+  #   value_type: U_WORD
   #   unit_of_measurement: "A"
   #   device_class: current
   #   state_class: measurement
-  #   accuracy_decimals: 1
-  #   filters:
-  #     - multiply: 0.1
-
-  # Battery State of Charge, %: addr 93 (always 0 - what is it? duplicate addr 18?)
-  # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   name: "Battery SOC (BMS)"
-  #   address: 93
-  #   register_type: read
-  #   value_type: U_WORD
-  #   unit_of_measurement: "%"
-  #   device_class: battery
-  #   state_class: measurement
   #   accuracy_decimals: 0
 
-  # Battery Remaining Capacity, Ah: addr 94 (always 0 - what is it?)
   # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   name: "Battery remaining capacity"
-  #   address: 94
-  #   register_type: read
-  #   value_type: U_WORD
-  #   unit_of_measurement: "Ah"
-  #   device_class: battery
-  #   state_class: measurement
-  #   accuracy_decimals: 2
+  #   id: ha_sensor
+  #   entity_id: sensor.set_frequency
+  #   on_value:
+  #     then:
+  #       - lambda: |-
+  #           id(speed_jog_).publish_state(x);
 
-  # +Nominal/Full Charge Capacity: addr 95 (batt 1 only)
-  # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   name: "Battery nominal capacity"
-  #   address: 95
-  #   register_type: read
-  #   value_type: U_WORD
-  #   unit_of_measurement: "Ah"
-  #   device_class: battery
-  #   state_class: measurement
-  #   accuracy_decimals: 2
-
-  # +Battery Cycle Count: addr 96 (batt 1 only)
-  # - platform: modbus_controller
-  #   modbus_controller_id: growatt
-  #   name: "Battery cycle count"
-  #   address: 96
-  #   register_type: read
-  #   value_type: U_WORD
-  #   state_class: measurement
-  #   accuracy_decimals: 2
-  #   filters:
-  #     - multiply: 1
-  #     - lambda: return x * 0.01;   # 1921 * 0.01 = 19.21
-
-  # ==============================================================================
-  # HOLDING REGISTERS - Sensors for configuration and control (sorted by address)
-  # ==============================================================================
-
-  # Battery type code (or FW/COM build code depending on firmware)
-  # Battery type configuration: 0=AGM, 1=Flooded, 2=User, 3=Lithium, 4=User2
+# The three mode settings are selects: each shows what the register holds and
+# writes it when changed (holding 1, 2, 8; names as in Growatt's off-grid protocol).
+select:
+  # BuzzerEN: holding 22 - the inverter's beeper (1 enable, 0 disable)
   - platform: modbus_controller
     modbus_controller_id: growatt
-    id: battery_type_code
-    name: "Battery type code"
-    address: 39
-    register_type: holding
+    id: buzzer
+    name: "Buzzer"
+    address: 22
     value_type: U_WORD
-    accuracy_decimals: 0
-    skip_updates: ${skip_updates_static}
+    use_write_multiple: true
+    entity_category: config
+    icon: "mdi:volume-high"
+    optionsmap:
+      "Off": 0
+      "On": 1
 
+  # OutputConfig: 0 BAT first, 1 PV first, 2 UTI first, 3 PV&UTI first
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: ac_output_source
+    name: "AC output source mode"
+    icon: "mdi:transmission-tower-export"
+    address: 1
+    value_type: U_WORD
+    use_write_multiple: true
+    optionsmap:
+      "SBU priority": 0
+      "Solar first": 1
+      "Utility first": 2
+      "SUB priority": 3
+
+  # ChargeConfig: 0 PV first, 1 PV&UTI, 2 PV only
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: charge_source
+    name: "Charge source"
+    icon: "mdi:battery-charging"
+    address: 2
+    value_type: U_WORD
+    use_write_multiple: true
+    optionsmap:
+      "Solar first": 0
+      "Solar and Utility": 1
+      "Only Solar": 2
+
+  # ACInModel: 0 APL (90-280 V), 1 UPS (170-280 V), 2 GEN
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: ac_input_model
+    name: "AC input model"
+    icon: "mdi:transmission-tower-import"
+    address: 8
+    value_type: U_WORD
+    use_write_multiple: true
+    optionsmap:
+      "Appliance": 0
+      "UPS": 1
+      "Generator": 2
 
 number:
+  # MaxGenChgCurr: holding 83 - the limit that applies on the generator, not register 38
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: maximum_generator_charge_current
+    name: "Maximum generator charge current"
+    address: 83
+    register_type: holding
+    value_type: U_WORD
+    use_write_multiple: true
+    unit_of_measurement: "A"
+    device_class: current
+    min_value: 0
+    max_value: 80
+    step: 5
+
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: battery_to_mains_working_point
+    name: "Battery to mains working point"
+    address: 37
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    icon: "mdi:battery-arrow-down"
+    multiply: 10
+    min_value: 5
+    max_value: 100
+    step: 1
+    mode: slider
+    use_write_multiple: true
+
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: maximum_ac_charge_current
@@ -1120,6 +969,46 @@ number:
     use_write_multiple: true
     unit_of_measurement: "A"
     device_class: current
-    min_value: 10
+    min_value: 0
     max_value: 80
-    step: 10
+    step: 5
+
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: mains_to_battery_operating_point
+    name: "Mains to battery operating point"
+    address: 95
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    icon: "mdi:battery-arrow-up"
+    multiply: 10
+    min_value: 5
+    max_value: 100
+    step: 1
+    mode: slider
+    use_write_multiple: true
+
+  # wBatLowCutOff: holding 82 - the battery cut-off point. Read before any write: the protocol gives no
+  # scale; registers 37 and 95 store percent x10 here, and this is taken to be the same (check the value).
+  - platform: modbus_controller
+    modbus_controller_id: growatt
+    id: battery_cut_off_point
+    name: "Battery cut-off point"
+    address: 82
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    icon: "mdi:battery-off-outline"
+    multiply: 10
+    min_value: 5
+    max_value: 50
+    step: 1
+    mode: box
+    entity_category: config
+    use_write_multiple: true
+
+  # ParaChgCurr: addr 89 - Total paralleling charge current
+  # ParaChgCurr: addr 90 (duplicate?)
+
+  # ParaDischgCurr: addr 91 - Total paralleling discharge current

@@ -1,0 +1,1922 @@
+substitutions:
+  name: jk-bms
+  pack2_name: "Pack 1"
+  addr_pack2: "0"
+  modbus_controller_update_interval: "7s"
+
+esphome:
+  name: ${name}
+  comment: "JK-PB ←RS485→ Atom Lite + ATOMIC RS485 Base"
+  min_version: 2025.12.3
+
+esp32:
+  board: m5stack-atom # Atom Lite
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  encryption:
+    key: !secret jk_bms1_api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret jk_bms1_ota_password
+
+logger:
+  level: DEBUG
+
+uart:
+  - id: rs485_uart
+    baud_rate: 115200 # JK-PB 115200 8N1
+    rx_buffer_size: 384
+    tx_pin: GPIO19 # ATOMIC RS485 Base: TX=19
+    rx_pin: GPIO22 # ATOMIC RS485 Base: RX=22
+
+modbus:
+  - id: rs485
+    uart_id: rs485_uart
+    send_wait_time: 250ms  # as before ESPHome 2026.7 (new default 2 s)
+    turnaround_time: 50ms  # the gap after a reply; at 20 ms this BMS left every second request unanswered
+
+modbus_controller:
+  - id: bms2
+    address: ${addr_pack2}    # the host BMS: pack address 0, the only one this board reads
+    allow_broadcast_read: true # it answers Modbus at address 0
+    modbus_id: rs485
+    update_interval: ${modbus_controller_update_interval}
+  # the settings, read every 14th cycle before (skip_updates, gone in ESPHome 2026.12)
+  - id: bms2_slow
+    address: ${addr_pack2}
+    allow_broadcast_read: true
+    modbus_id: rs485
+    update_interval: 98s
+
+binary_sensor:
+  # Pack 2
+  - platform: template
+    id: bms2_charging
+    name: "${pack2_name} charging"
+    lambda: |-
+      return id(bms2_charging_raw).state == 1;
+
+  - platform: template
+    id: bms2_discharging
+    name: "${pack2_name} discharging"
+    lambda: |-
+      return id(bms2_discharging_raw).state == 1;
+
+  - platform: template
+    id: bms2_balancing
+    name: "${pack2_name} balancing"
+    lambda: |-
+      return id(bms2_balancing_raw).state > 0; // 1 = charging cells, 2 = discharging cells
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charge_float_mode
+    name: "${pack2_name} charging float mode"
+    address: 4372
+    reuse_previous_range: false
+    register_type: holding
+    bitmask: 0x0200
+
+sensor:
+  # The JK-PB counts addresses in bytes: a read of N registers at B returns the bytes B .. B+2N-1
+  # (~/Projects/jkbms, docs/modbus-rtu.md). So each block below is read with ONE request.
+  # one read of 116 registers at 0x1200; the sensors below with this address pick their bytes by `offset`
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: block_telemetry_1
+    internal: true
+    address: 4608
+    register_type: holding
+    value_type: RAW
+    response_size: 232
+    lambda: |-
+      return (float) data.size();
+
+  # one read of 4 registers at 0x12F6; the sensors below with this address pick their bytes by `offset`
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: block_telemetry_2
+    internal: true
+    address: 4854
+    register_type: holding
+    value_type: RAW
+    response_size: 8
+    lambda: |-
+      return (float) data.size();
+
+  # one read of 68 registers at 0x1000; the sensors below with this address pick their bytes by `offset`
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: block_settings
+    internal: true
+    address: 4096
+    register_type: holding
+    value_type: RAW
+    response_size: 136
+    lambda: |-
+      return (float) data.size();
+
+  # 0x106C 108 UINT32 4 RW    CellCount
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_count
+    name: "${pack2_name} cell count"
+    address: 4096
+    offset: 108 # bytes; the field is at JK address 4204 (0x106C)
+    register_type: holding
+    value_type: U_DWORD
+    accuracy_decimals: 0
+
+  # 0x107C 124 UINT32 4 RW    CapBatCell       mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_bat_capacity
+    name: "${pack2_name} battery capacity"
+    address: 4096
+    offset: 124 # bytes; the field is at JK address 4220 (0x107C)
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: Ah
+    device_class: energy_storage
+    state_class: measurement
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.001
+
+  # 0x1080 128 UINT32 4 RW    SCPDelay         us
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_scp_delay
+    name: "${pack2_name} sCP delay"
+    address: 4096
+    offset: 128 # bytes; the field is at JK address 4224 (0x1080)
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "uS"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+# ----
+
+  # 0x1200    0    UINT16    2    R    CellVol0    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_1
+    name: "${pack2_name} cell voltage 1"
+    address: 4608
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1202    2    UINT16    2    R    CellVol1    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_2
+    name: "${pack2_name} cell voltage 2"
+    address: 4608
+    offset: 2 # bytes; the field is at JK address 4610 (0x1202)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1204    4    UINT16    2    R    CellVol2    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_3
+    name: "${pack2_name} cell voltage 3"
+    address: 4608
+    offset: 4 # bytes; the field is at JK address 4612 (0x1204)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1206    6    UINT16    2    R    CellVol3    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_4
+    name: "${pack2_name} cell voltage 4"
+    address: 4608
+    offset: 6 # bytes; the field is at JK address 4614 (0x1206)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1208    8    UINT16    2    R    CellVol4    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_5
+    name: "${pack2_name} cell voltage 5"
+    address: 4608
+    offset: 8 # bytes; the field is at JK address 4616 (0x1208)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x120A   10    UINT16    2    R    CellVol5    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_6
+    name: "${pack2_name} cell voltage 6"
+    address: 4608
+    offset: 10 # bytes; the field is at JK address 4618 (0x120A)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x120C   12    UINT16    2    R    CellVol6    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_7
+    name: "${pack2_name} cell voltage 7"
+    address: 4608
+    offset: 12 # bytes; the field is at JK address 4620 (0x120C)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x120E   14    UINT16    2    R    CellVol7    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_8
+    name: "${pack2_name} cell voltage 8"
+    address: 4608
+    offset: 14 # bytes; the field is at JK address 4622 (0x120E)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # Comment following part if you have 8 cells,
+  # update `register_count` and `response_size` for cell #8 according to the comments
+
+  # 0x1210   16    UINT16    2    R    CellVol8    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_9
+    name: "${pack2_name} cell voltage 9"
+    address: 4608
+    offset: 16 # bytes; the field is at JK address 4624 (0x1210)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1212   18    UINT16    2    R    CellVol9    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_10
+    name: "${pack2_name} cell voltage 10"
+    address: 4608
+    offset: 18 # bytes; the field is at JK address 4626 (0x1212)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1214   20    UINT16    2    R    CellVol10    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_11
+    name: "${pack2_name} cell voltage 11"
+    address: 4608
+    offset: 20 # bytes; the field is at JK address 4628 (0x1214)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1216   22    UINT16    2    R    CellVol11    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_12
+    name: "${pack2_name} cell voltage 12"
+    address: 4608
+    offset: 22 # bytes; the field is at JK address 4630 (0x1216)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1218   24    UINT16    2    R    CellVol12    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_13
+    name: "${pack2_name} cell voltage 13"
+    address: 4608
+    offset: 24 # bytes; the field is at JK address 4632 (0x1218)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x121A   26    UINT16    2    R    CellVol13    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_14
+    name: "${pack2_name} cell voltage 14"
+    address: 4608
+    offset: 26 # bytes; the field is at JK address 4634 (0x121A)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x121C   28    UINT16    2    R    CellVol14    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_15
+    name: "${pack2_name} cell voltage 15"
+    address: 4608
+    offset: 28 # bytes; the field is at JK address 4636 (0x121C)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x121E   30    UINT16    2    R    CellVol15    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_v_16
+    name: "${pack2_name} cell voltage 16"
+    address: 4608
+    offset: 30 # bytes; the field is at JK address 4638 (0x121E)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1240   64    UINT32    4    R    CellStatus    (each bit indicates a attached cell)
+  # 0x1244   68    UINT16    2    R    CellVolAverage    mV
+  # 0x1246   70    UINT16    2    R    CellVoltageDifferenceMax    mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_delta_cell_voltage
+    name: "${pack2_name} delta cell voltage"
+    address: 4608
+    offset: 70 # bytes; the field is at JK address 4678 (0x1246)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1248   72    UINT8/UINT8 2  R    MaxVolCellNbr / MinVolCellNbr
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_max_volt_cell_number
+    name: "${pack2_name} max voltage cell number"
+    address: 4608
+    offset: 72 # bytes; the field is at JK address 4680 (0x1248)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: ""
+    state_class: measurement
+    accuracy_decimals: 0
+    bitmask: 0xFF00
+    filters:
+      - offset: 1.0
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_min_volt_cell_number
+    name: "${pack2_name} min voltage cell number"
+    address: 4608
+    offset: 72 # bytes; the field is at JK address 4680 (0x1248)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: ""
+    state_class: measurement
+    accuracy_decimals: 0
+    bitmask: 0x00FF
+    filters:
+      - offset: 1.0
+
+
+  # Comment out following part if you don't want monitor wire resistance
+  # Comment out Cells 9-16 if you have only 8 cells
+
+
+  # 0x124A   74    UINT16    2    R    CellWireRes0    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_1_wire_resistance
+    name: "${pack2_name} cell 1 wire resistance"
+    address: 4608
+    offset: 74 # bytes; the field is at JK address 4682 (0x124A)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x124C   76    UINT16    2    R    CellWireRes1    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_2_wire_resistance
+    name: "${pack2_name} cell 2 wire resistance"
+    address: 4608
+    offset: 76 # bytes; the field is at JK address 4684 (0x124C)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x124E   78    UINT16    2    R    CellWireRes2    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_3_wire_resistance
+    name: "${pack2_name} cell 3 wire resistance"
+    address: 4608
+    offset: 78 # bytes; the field is at JK address 4686 (0x124E)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1250   80    UINT16    2    R    CellWireRes3    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_4_wire_resistance
+    name: "${pack2_name} cell 4 wire resistance"
+    address: 4608
+    offset: 80 # bytes; the field is at JK address 4688 (0x1250)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1252   82    UINT16    2    R    CellWireRes4    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_5_wire_resistance
+    name: "${pack2_name} cell 5 wire resistance"
+    address: 4608
+    offset: 82 # bytes; the field is at JK address 4690 (0x1252)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1254   84    UINT16    2    R    CellWireRes5    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_6_wire_resistance
+    name: "${pack2_name} cell 6 wire resistance"
+    address: 4608
+    offset: 84 # bytes; the field is at JK address 4692 (0x1254)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1256   86    UINT16    2    R    CellWireRes6    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_7_wire_resistance
+    name: "${pack2_name} cell 7 wire resistance"
+    address: 4608
+    offset: 86 # bytes; the field is at JK address 4694 (0x1256)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1258   88    UINT16    2    R    CellWireRes7    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_8_wire_resistance
+    name: "${pack2_name} cell 8 wire resistance"
+    address: 4608
+    offset: 88 # bytes; the field is at JK address 4696 (0x1258)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x125A   90    UINT16    2    R    CellWireRes8    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_9_wire_resistance
+    name: "${pack2_name} cell 9 wire resistance"
+    address: 4608
+    offset: 90 # bytes; the field is at JK address 4698 (0x125A)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x125C   92    UINT16    2    R    CellWireRes9    mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_10_wire_resistance
+    name: "${pack2_name} cell 10 wire resistance"
+    address: 4608
+    offset: 92 # bytes; the field is at JK address 4700 (0x125C)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x125E   94    UINT16    2    R    CellWireRes10   mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_11_wire_resistance
+    name: "${pack2_name} cell 11 wire resistance"
+    address: 4608
+    offset: 94 # bytes; the field is at JK address 4702 (0x125E)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1260   96    UINT16    2    R    CellWireRes11   mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_12_wire_resistance
+    name: "${pack2_name} cell 12 wire resistance"
+    address: 4608
+    offset: 96 # bytes; the field is at JK address 4704 (0x1260)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1262   98    UINT16    2    R    CellWireRes12   mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_13_wire_resistance
+    name: "${pack2_name} cell 13 wire resistance"
+    address: 4608
+    offset: 98 # bytes; the field is at JK address 4706 (0x1262)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1264   100   UINT16    2    R    CellWireRes13   mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_14_wire_resistance
+    name: "${pack2_name} cell 14 wire resistance"
+    address: 4608
+    offset: 100 # bytes; the field is at JK address 4708 (0x1264)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1266   102   UINT16    2    R    CellWireRes14   mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_15_wire_resistance
+    name: "${pack2_name} cell 15 wire resistance"
+    address: 4608
+    offset: 102 # bytes; the field is at JK address 4710 (0x1266)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1268   104   UINT16    2    R    CellWireRes15   mΩ
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cell_16_wire_resistance
+    name: "${pack2_name} cell 16 wire resistance"
+    address: 4608
+    offset: 104 # bytes; the field is at JK address 4712 (0x1268)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "Ω"
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+
+  # 0x128A   138    INT16    2    R    TempMos         0.1 °C
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_mosfet_temperature
+    name: "${pack2_name} mosfet temperature"
+    address: 4608
+    offset: 138 # bytes; the field is at JK address 4746 (0x128A)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.1
+
+  # 0x128C   140   UINT32    4    R    CellWireResSta  Bit per Cell
+  # 0x1290   144   UINT32    4    R    BatVol          mV
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_total_voltage
+    name: "${pack2_name} total voltage"
+    address: 4608
+    offset: 144 # bytes; the field is at JK address 4752 (0x1290)
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+
+  # 0x1294   148   UINT32    4    R    BatWatt         mW
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_power
+    name: "${pack2_name} power"
+    address: 4608
+    offset: 148 # bytes; the field is at JK address 4756 (0x1294)
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - lambda: |-
+          return id(bms2_current).state < 0
+            ? x * -1
+            : x;
+      - multiply: 0.001
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charge_power
+    name: "${pack2_name} charging power"
+    address: 4608
+    offset: 152 # bytes; the field is at JK address 4760 (0x1298)
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x > 0.0f && !isnan(id(bms2_total_voltage).state)) {
+            return x * id(bms2_total_voltage).state;
+          }
+          return 0.0f;
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_discharge_power
+    name: "${pack2_name} discharging power"
+    address: 4608
+    offset: 152 # bytes; the field is at JK address 4760 (0x1298)
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x < 0.0f && !isnan(id(bms2_total_voltage).state)) {
+            return abs(x) * id(bms2_total_voltage).state;
+          }
+          return 0.0f;
+
+  # 0x1298   152    INT32    4    R    BatCurrent      mA
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_current
+    name: "${pack2_name} current"
+    address: 4608
+    offset: 152 # bytes; the field is at JK address 4760 (0x1298)
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charge_current
+    name: "${pack2_name} charging current"
+    address: 4608
+    offset: 152 # bytes; the field is at JK address 4760 (0x1298)
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x > 0.0f) {
+            return x;
+          }
+          return 0.0f;
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_discharge_current
+    name: "${pack2_name} discharging current"
+    address: 4608
+    offset: 152 # bytes; the field is at JK address 4760 (0x1298)
+    register_type: holding
+    value_type: S_DWORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.001
+      - lambda: |-
+          if (x < 0.0f) {
+            return abs(x);
+          }
+          return 0.0f;
+
+  # 0x129C   156    INT16    2    R    TempBat 1       0.1 °C
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_temp_sens_1
+    name: "${pack2_name} temperature sensor 1"
+    address: 4608
+    offset: 156 # bytes; the field is at JK address 4764 (0x129C)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x129E   158    INT16    2    R    TempBat 2       0.1 °C
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_temp_sens_2
+    name: "${pack2_name} temperature sensor 2"
+    address: 4608
+    offset: 158 # bytes; the field is at JK address 4766 (0x129E)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x12A0   160   UINT32    4    R    AlarmBitmask
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_alarms_bitmask
+    name: "${pack2_name} alarms bitmask"
+    address: 4608
+    offset: 160 # bytes; the field is at JK address 4768 (0x12A0)
+    register_type: holding
+    value_type: U_DWORD
+    disabled_by_default: true
+    on_value:
+      - component.update: bms2_alarms
+
+  # 0x12A4   164    INT16    2    R    BalanCurrent    mA
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_balance_current
+    name: "${pack2_name} balance current"
+    address: 4608
+    offset: 164 # bytes; the field is at JK address 4772 (0x12A4)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    # accuracy_decimals: 2
+    # filters:
+    #   - multiply: 0.001
+
+  # 0x12A6   166 UINT8+UINT8 2    R    BalanStatatus (2:放电; 1:充电 ; 0:关闭) / SOCStateOfcharge %
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_state_of_charge
+    name: "${pack2_name} state of charge"
+    address: 4608
+    offset: 166 # bytes; the field is at JK address 4774 (0x12A6)
+    register_type: holding
+    value_type: U_WORD
+    state_class: measurement
+    device_class: battery
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    bitmask: 0x00FF
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_balancing_raw
+    address: 4608
+    offset: 166 # bytes; the field is at JK address 4774 (0x12A6)
+    register_type: holding
+    value_type: U_WORD
+    disabled_by_default: true
+    bitmask: 0xFF00 # the balance state is the high byte of 0x12A6 (0x01 was bit 0 of the SOC)
+
+  # 0x12A8   168    INT32    2    R    SOCCapRemain    mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_cap_rem_derived
+    name: "${pack2_name} capacity remaining derived"
+    address: 4608
+    offset: 168 # bytes; the field is at JK address 4776 (0x12A8)
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    device_class: energy_storage
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.001
+
+  # 0x12AC   172   UINT32    4    R    SOCFullChargeCap    mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_actual_bat_capacity
+    name: "${pack2_name} actual battery capacity"
+    address: 4608
+    offset: 172 # bytes; the field is at JK address 4780 (0x12AC)
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    device_class: energy_storage
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.001
+
+  # 0x12B0   176   UINT32    4    R    SOCCycleCount   次
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charge_cycles
+    name: "${pack2_name} charging cycles"
+    address: 4608
+    offset: 176 # bytes; the field is at JK address 4784 (0x12B0)
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12B4   180   UINT32    4    R    SOCCycleCap     mAH
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_total_charge_cycle_capacity
+    name: "${pack2_name} total charging cycle capacity"
+    address: 4608
+    offset: 180 # bytes; the field is at JK address 4788 (0x12B4)
+    register_type: holding
+    value_type: U_DWORD
+    state_class: measurement
+    unit_of_measurement: "Ah"
+    accuracy_decimals: 0
+    filters:
+      - multiply: 0.001
+
+  # 0x12B8   184 UINT8+UINT8 2    R    StateOfHealth % / Precharge stats (1:打开 ; 0:关闭)
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_state_of_health
+    name: "${pack2_name} state of health"
+    address: 4608
+    offset: 184 # bytes; the field is at JK address 4792 (0x12B8)
+    register_type: holding
+    value_type: U_WORD
+    state_class: measurement
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    lambda: |-
+      return data[item->offset];
+
+  # 0x12BA   186   UINT16    2    R    UserAlarm
+
+  # 0x12BC   188   UINT32    4    R    RunTime         S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_total_runtime
+    name: "${pack2_name} total runtime in seconds"
+    address: 4608
+    offset: 188 # bytes; the field is at JK address 4796 (0x12BC)
+    register_type: holding
+    value_type: U_DWORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12C0   192 UINT8+UINT8 Charge (1:打开 ; 0:关闭) / Discharge (1:打开 ; 0:关闭)
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charging_raw
+    address: 4608
+    offset: 192 # bytes; the field is at JK address 4800 (0x12C0)
+    register_type: holding
+    value_type: U_WORD
+    disabled_by_default: true
+    bitmask: 0x0100 # charge MOS: high byte of 0x12C0
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_discharging_raw
+    address: 4608
+    offset: 192 # bytes; the field is at JK address 4800 (0x12C0)
+    register_type: holding
+    value_type: U_WORD
+    disabled_by_default: true
+    bitmask: 0x0001 # discharge MOS: low byte of 0x12C0
+
+  # 0x12C2   194   UINT16    2    R    UserAlarm2
+  # - platform: modbus_controller
+  #   modbus_controller_id: bms2
+  #   name: "UserAlarm2 Status"
+  #   address: 4802
+  #   register_type: holding
+  #   value_type: U_WORD
+  #   register_count: 2
+  #   response_size: 2
+  #   state_class: measurement
+  #   accuracy_decimals: 0
+
+  # 0x12C4   196   UINT16    2    R    TimeDcOCPR      S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_disacharge_ocpr_left
+    name: "${pack2_name} disacharge OCPR left"
+    address: 4608
+    offset: 196 # bytes; the field is at JK address 4804 (0x12C4)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12C6   198   UINT16    2    R    TimeDcSCPR      S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_disacharge_scpr_left
+    name: "${pack2_name} disacharge SCPR left"
+    address: 4608
+    offset: 198 # bytes; the field is at JK address 4806 (0x12C6)
+    register_type: holding
+    value_type: U_WORD
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12C8   200   UINT16    2    R    TimeCOCPR       S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charge_ocpr_left
+    name: "${pack2_name} charge OCPR left"
+    address: 4608
+    offset: 200 # bytes; the field is at JK address 4808 (0x12C8)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12CA   202   UINT16    2    R    TimeCSCPR       S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_charge_scpr_left
+    name: "${pack2_name} charge SCPR left"
+    address: 4608
+    offset: 202 # bytes; the field is at JK address 4810 (0x12CA)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12CC   204   UINT16    2    R    TimeUVPR        S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_uvpr_left
+    name: "${pack2_name} uVPR left"
+    address: 4608
+    offset: 204 # bytes; the field is at JK address 4812 (0x12CC)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12CE   206   UINT16    2    R    TimeOVPR        S
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_ovpr_left
+    name: "${pack2_name} oVPR left"
+    address: 4608
+    offset: 206 # bytes; the field is at JK address 4814 (0x12CE)
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "s"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+
+  # 0x12D0   208 UINT8+UINT8 2    R    AbsentBitmask (Bit0: MOS TempSensorAbsent, Bit1: BATTempSensor1Absent, Bit2: BATTempSensor2Absent, Bit4: BATTempSensor4Absent, Bit5: BATTempSensor5Absent) / Heating
+  # 0x12D2   210   UINT16    2    R    Reserved
+  # 0x12D4   212   UINT16    2    R    TimeEmergency   S
+  # 0x12D6   214   UINT16    2    R    BatCurCorrect
+  # 0x12D8   216   UINT16    2    R    VolChargCur     mV
+  # 0x12DA   218   UINT16    2    R    VolDischargCur  mV
+  # 0x12DC   214   FLOAT     4    R    BatVolCorrect
+  # 0x12E4   228   UINT16    2    R    BatVol          0.01V
+  # 0x12E6   230   INT16     2    R    HeatCurrent     mA
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    name: "${pack2_name} heating current"
+    address: 4608
+    offset: 230 # bytes; the field is at JK address 4838 (0x12E6)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 3
+    filters:
+      - multiply: 0.001
+  # 0x12F0   240   UINT32    4    R    SysRunTicks     0.1S
+
+  # 0x12F8   248   INT16     2    R    TempBat 3       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_temp_sens_3
+    name: "${pack2_name} temperature sensor 3"
+    address: 4854
+    offset: 2 # bytes; the field is at JK address 4856 (0x12F8)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x12FA   248   INT16     2    R    TempBat 4       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_temp_sens_4
+    name: "${pack2_name} temperature sensor 4"
+    address: 4854
+    offset: 4 # bytes; the field is at JK address 4858 (0x12FA)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+  # 0x12FC   248   INT16     2    R    TempBat 5       0.1℃
+  - platform: modbus_controller
+    modbus_controller_id: bms2
+    id: bms2_jkbms_bat_temp4
+    name: "${pack2_name} temperature sensor 5"
+    address: 4854
+    offset: 6 # bytes; the field is at JK address 4860 (0x12FC)
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+
+# ----
+
+  # 0x1504   260 UINT8+UINT8 2    RW    RCV Time / RFV Time 0.1 H
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_rcv_time
+    name: "${pack2_name} rCV Time"
+    address: 5380
+    reuse_previous_range: false
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "h"
+    device_class: duration
+    state_class: measurement
+    bitmask: 0xFF
+    filters:
+      - multiply: 0.1
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_rfv_time
+    name: "${pack2_name} rFV Time"
+    address: 5380
+    reuse_previous_range: false
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "h"
+    device_class: duration
+    state_class: measurement
+    bitmask: 0xFF00
+    filters:
+      - multiply: 0.1
+
+select:
+  # Pack 2
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charging_toggle
+    name: "${pack2_name} charging"
+    icon: "mdi:battery-charging-100"
+    address: 4208
+    reuse_previous_range: false
+    value_type: U_DWORD
+    use_write_multiple: true
+    expect_broadcast_write_response: true
+    optionsmap:
+      "Off": 0
+      "On": 1
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_discharging_toggle
+    name: "${pack2_name} discharging"
+    icon: "mdi:power-plug-battery"
+    address: 4212
+    reuse_previous_range: false
+    value_type: U_DWORD
+    use_write_multiple: true
+    expect_broadcast_write_response: true
+    optionsmap:
+      "Off": 0
+      "On": 1
+
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_balancing_toggle
+    name: "${pack2_name} balancing"
+    icon: mdi:scale-balance
+    address: 4216
+    reuse_previous_range: false
+    value_type: U_DWORD
+    use_write_multiple: true
+    expect_broadcast_write_response: true
+    optionsmap:
+      "Off": 0
+      "On": 1
+
+text_sensor:
+  # Pack 2
+  - platform: template
+    name: "${pack2_name} total runtime formatted"
+    update_interval: 60s
+    lambda: |-
+      std::string value = "Unknown";
+      if (id(bms2_total_runtime) && !isnan(id(bms2_total_runtime).state)) {
+        uint32_t seconds = (uint32_t) id(bms2_total_runtime).state;
+        uint32_t years = seconds / (24 * 3600 * 365);
+        seconds = seconds % (24 * 3600 * 365);
+        uint32_t days = seconds / (24 * 3600);
+        seconds = seconds % (24 * 3600);
+        uint32_t hours = seconds / 3600;
+        value = (years ? to_string(years) + "y " : "") + (days ? to_string(days) + "d " : "") +
+                (hours ? to_string(hours) + "h" : "");
+      }
+      return value;
+
+  - platform: template
+    id: bms2_alarms
+    name: "${pack2_name} alarms"
+    update_interval: never
+    lambda: |-
+      static const uint8_t alarms_size = 22;
+      static const char *const alarms[alarms_size] = {
+        "Wire resistance",
+        "MOS OTP",
+        "Cell quantity",
+        "Current sensor error",
+        "Cell OVP",
+        "Battery OVP",
+        "Charge OCP",
+        "Charge SCP",
+        "Charge OTP",
+        "Charge UTP",
+        "CPU Aux comm error",
+        "Cell UVP",
+        "Batt UVP",
+        "Discharge OCP",
+        "Discharge SCP",
+        "Discharge OTP",
+        "Charge MOS",
+        "Discharge MOS",
+        "GPS Disconnected",
+        "Modify PWD. in time",
+        "Discharge On Failed",
+        "Battery Over Temp Alarm"
+      };
+      std::string values = "";
+      uint32_t mask = id(bms2_alarms_bitmask)->state;
+      if (mask) {
+        for (int i = 0; i < alarms_size; i++) {
+          if (mask & (1 << i)) {
+            values.append(alarms[i]);
+            values.append("; ");
+          }
+        }
+        if (!values.empty()) {
+          values.pop_back();
+        }
+      }
+      return values;
+
+number:
+  # The BMS settings, editable. Each is read on its own (2 registers at its own address) and written
+  # with function 0x10 at that address: the JK address is a BYTE address (a u32 field spans 4 address
+  # units), so ESPHome's own offset arithmetic would land a write 2 bytes short - never put these on
+  # the shared block above. The BMS checks the threshold chain and refuses a write that breaks it:
+  #   power-off < UVP < SOC0% < UVP recovery < OVP recovery < SOC100% < RCV < OVP
+  # Every accepted write goes to EEPROM at once. min/max below are this house's guard rails for
+  # a 16S LiFePO4 pack, not the BMS's own limits. Capacity, cell count, wire resistance, the
+  # function bits (0x1114) and the commands (0x16xx) are deliberately not writable here.
+  # 0x1000 U_DWORD: smart-sleep voltage
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_smart_sleep
+    name: "${pack2_name} smart sleep"
+    address: 0x1000
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 2.5
+    max_value: 3.65
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1004 U_DWORD: under-voltage protection: the discharge MOS turns off
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_uvp
+    name: "${pack2_name} cell UVP"
+    address: 0x1004
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 2.5
+    max_value: 3.2
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1008 U_DWORD: under-voltage recovery
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_uvpr
+    name: "${pack2_name} cell UVPR"
+    address: 0x1008
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 2.6
+    max_value: 3.3
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x100C U_DWORD: over-voltage protection: the charge MOS turns off
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_ovp
+    name: "${pack2_name} cell OVP"
+    address: 0x100C
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 3.4
+    max_value: 3.75
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1010 U_DWORD: over-voltage recovery
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_ovpr
+    name: "${pack2_name} cell OVPR"
+    address: 0x1010
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 3.3
+    max_value: 3.6
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1014 U_DWORD: balance trigger delta (max cell - min cell)
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_start_balance_trigger
+    name: "${pack2_name} start balance trigger"
+    address: 0x1014
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 0.003
+    max_value: 0.1
+    step: 0.001
+    mode: box
+    entity_category: config
+    icon: "mdi:scale-balance"
+
+  # 0x1018 U_DWORD: SOC 100 % voltage
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_soc_100
+    name: "${pack2_name} sOC-100%"
+    address: 0x1018
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 3.3
+    max_value: 3.6
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x101C U_DWORD: SOC 0 % voltage
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_soc_0
+    name: "${pack2_name} sOC-0%"
+    address: 0x101C
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 2.5
+    max_value: 3.2
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1020 U_DWORD: RCV: charge voltage per cell asked of the inverter
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_rcv
+    name: "${pack2_name} cell RCV"
+    address: 0x1020
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 3.35
+    max_value: 3.65
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1024 U_DWORD: RFV: float voltage per cell
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_cell_rfv
+    name: "${pack2_name} cell RFV"
+    address: 0x1024
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 3.3
+    max_value: 3.5
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x1028 U_DWORD: the board switches itself off below this
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_system_power_off
+    name: "${pack2_name} system power off"
+    address: 0x1028
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 2.3
+    max_value: 3.0
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  # 0x102C U_DWORD: charge over-current limit
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_continued_charge_current
+    name: "${pack2_name} continued charge current"
+    address: 0x102C
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "A"
+    device_class: current
+    min_value: 1
+    max_value: 200
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1030 U_DWORD: charge OCP delay
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charge_ocp_delay
+    name: "${pack2_name} charge OCP delay"
+    address: 0x1030
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1
+    unit_of_measurement: "s"
+    device_class: duration
+    min_value: 2
+    max_value: 600
+    step: 1
+    mode: box
+    entity_category: config
+    icon: "mdi:timer-outline"
+
+  # 0x1034 U_DWORD: charge OCP recovery time
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charge_ocpr_time
+    name: "${pack2_name} charge OCPR time"
+    address: 0x1034
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1
+    unit_of_measurement: "s"
+    device_class: duration
+    min_value: 2
+    max_value: 600
+    step: 1
+    mode: box
+    entity_category: config
+    icon: "mdi:timer-outline"
+
+  # 0x1038 U_DWORD: discharge over-current limit
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_continued_discharge_current
+    name: "${pack2_name} continued discharge current"
+    address: 0x1038
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "A"
+    device_class: current
+    min_value: 1
+    max_value: 200
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x103C U_DWORD: discharge OCP delay
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_discharge_ocp_delay
+    name: "${pack2_name} discharge OCP delay"
+    address: 0x103C
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1
+    unit_of_measurement: "s"
+    device_class: duration
+    min_value: 10
+    max_value: 600
+    step: 1
+    mode: box
+    entity_category: config
+    icon: "mdi:timer-outline"
+
+  # 0x1040 U_DWORD: discharge OCP recovery time
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_discharge_ocpr_time
+    name: "${pack2_name} discharge OCPR time"
+    address: 0x1040
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1
+    unit_of_measurement: "s"
+    device_class: duration
+    min_value: 2
+    max_value: 600
+    step: 1
+    mode: box
+    entity_category: config
+    icon: "mdi:timer-outline"
+
+  # 0x1044 U_DWORD: short-circuit recovery time
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_scpr_time
+    name: "${pack2_name} sCPR time"
+    address: 0x1044
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1
+    unit_of_measurement: "s"
+    device_class: duration
+    min_value: 2
+    max_value: 600
+    step: 1
+    mode: box
+    entity_category: config
+    icon: "mdi:timer-outline"
+
+  # 0x1048 U_DWORD: maximum balance current
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_max_balance_current
+    name: "${pack2_name} max balance current"
+    address: 0x1048
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "A"
+    device_class: current
+    min_value: 0.3
+    max_value: 2.0
+    step: 0.1
+    mode: box
+    entity_category: config
+    icon: "mdi:scale-balance"
+
+  # 0x104C S_DWORD: charge over-temperature
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charge_otp
+    name: "${pack2_name} charge OTP"
+    address: 0x104C
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 30
+    max_value: 100
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1050 S_DWORD: charge over-temperature recovery
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charge_otpr
+    name: "${pack2_name} charge OTPR"
+    address: 0x1050
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 30
+    max_value: 100
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1054 S_DWORD: discharge over-temperature
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_discharge_otp
+    name: "${pack2_name} discharge OTP"
+    address: 0x1054
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 30
+    max_value: 100
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1058 S_DWORD: discharge over-temperature recovery
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_discharge_otpr
+    name: "${pack2_name} discharge OTPR"
+    address: 0x1058
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 30
+    max_value: 100
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x105C S_DWORD: charge under-temperature; LiFePO4 is not charged below 0 °C, so the floor here is 0
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charge_utp
+    name: "${pack2_name} charge UTP"
+    address: 0x105C
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 0
+    max_value: 20
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1060 S_DWORD: charge under-temperature recovery
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_charge_utpr
+    name: "${pack2_name} charge UTPR"
+    address: 0x1060
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 0
+    max_value: 20
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1064 S_DWORD: MOSFET over-temperature
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_mos_otp
+    name: "${pack2_name} mOS OTP"
+    address: 0x1064
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 50
+    max_value: 110
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1068 S_DWORD: MOSFET over-temperature recovery
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_mos_otpr
+    name: "${pack2_name} mOS OTPR"
+    address: 0x1068
+    value_type: S_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 10
+    unit_of_measurement: "°C"
+    device_class: temperature
+    min_value: 50
+    max_value: 110
+    step: 1
+    mode: box
+    entity_category: config
+
+  # 0x1084 U_DWORD: balance start voltage
+  - platform: modbus_controller
+    modbus_controller_id: bms2_slow
+    id: bms2_start_balance
+    name: "${pack2_name} start balance"
+    address: 0x1084
+    value_type: U_DWORD
+    reuse_previous_range: false   # its own read; see above
+    use_write_multiple: true
+    expect_broadcast_write_response: true   # the host answers at address 0, so wait for the echo
+    multiply: 1000
+    unit_of_measurement: "V"
+    device_class: voltage
+    min_value: 3.0
+    max_value: 3.6
+    step: 0.001
+    mode: box
+    entity_category: config
+    icon: "mdi:scale-balance"
