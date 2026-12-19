@@ -34,14 +34,44 @@ uart:
 modbus:
   - id: rs485
     uart_id: rs485_uart
-    send_wait_time: 250ms  # as before ESPHome 2026.7 (new default 2 s)
+    send_wait_time: 400ms  # a 45-register answer takes about 115 ms at 9600 baud (measured 2026-12-19)
     turnaround_time: 300ms # the gap between requests; replaces command_throttle
 
 modbus_controller:
+  # One inverter, four paces. Measured with the probe buttons at the end of this file (2026-12-19): the inverter
+  # returns 45 registers in one answer in about 115 ms, and a read may cross the 44/45 boundary.
+  #   growatt       7 s    input 0-44: status, PV, powers, voltages, SOC, temperatures      1 request
+  #   growatt_mid   15 s   input 48-88 (energy counters, battery power, fans) and 92-97     2 requests
+  #   growatt_slow  120 s  holding registers that are only looked at, in two joined reads   2 requests
+  #   growatt_set   120 s  the settings that can be changed - each read on its own          13 requests
+  # WHY growatt_set is not joined: inside a joined read ESPHome works a write's address out from the entity's
+  # offset in the span. Every changeable setting therefore has reuse_previous_range: false and nothing else in
+  # its read, so a write can only land on its own register (30-33 next door are the Modbus address, the firmware
+  # update trigger and two resets). After any write both settings paces are read again two seconds later.
+  # Before this it was 16 requests every 7 s, the settings among them.
   - id: growatt
     address: 1 # Slave 1
     modbus_id: rs485
     update_interval: 7s
+  - id: growatt_mid
+    address: 1
+    modbus_id: rs485
+    update_interval: 15s
+  - id: growatt_slow
+    address: 1
+    modbus_id: rs485
+    update_interval: 120s
+  - id: growatt_set
+    address: 1
+    modbus_id: rs485
+    update_interval: 120s
+    on_command_sent:
+      then:
+        - if:
+            condition:
+              lambda: 'return function_code == 0x10 || function_code == 0x06;'
+            then:
+              - script.execute: reread_settings
 
 sensor:
   # System status code: addr 0
@@ -50,6 +80,7 @@ sensor:
     id: system_status_code
     name: "System status code"
     address: 0
+    reuse_previous_range: false
     register_type: read
     value_type: U_WORD
     state_class: measurement
@@ -61,6 +92,7 @@ sensor:
     id: pv1_voltage
     name: "PV1 voltage"
     address: 1
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -76,6 +108,7 @@ sensor:
     id: pv2_voltage
     name: "PV2 voltage"
     address: 2
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -91,6 +124,7 @@ sensor:
     id: pv1_power
     name: "PV1 power"
     address: 3
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "W"
@@ -106,6 +140,7 @@ sensor:
     id: pv2_power
     name: "PV2 power"
     address: 5
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "W"
@@ -121,6 +156,7 @@ sensor:
     id: pv1_buck_current_a
     name: "PV1 buck current"
     address: 7
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -136,6 +172,7 @@ sensor:
     id: pv2_buck_current
     name: "PV2 buck current"
     address: 8
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -151,6 +188,7 @@ sensor:
     id: ac_output_power
     name: "AC output power"
     address: 9
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "W"
@@ -166,6 +204,7 @@ sensor:
     id: ac_output_apparent_power
     name: "AC output apparent power"
     address: 11
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "VA"
@@ -181,6 +220,7 @@ sensor:
     id: ac_charge_power
     name: "AC charge power"
     address: 13
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "W"
@@ -215,6 +255,7 @@ sensor:
     name: "Battery voltage"
     id: battery_voltage
     address: 17
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -229,6 +270,7 @@ sensor:
     id: battery_soc
     name: "Battery SOC"
     address: 18
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "%"
@@ -241,6 +283,7 @@ sensor:
     id: dc_bus_voltage
     name: "DC bus voltage"
     address: 19
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -255,6 +298,7 @@ sensor:
     id: ac_input_voltage
     name: "AC input voltage"
     address: 20
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -269,6 +313,7 @@ sensor:
     id: ac_input_frequency
     name: "AC input frequency"
     address: 21
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "Hz"
@@ -283,6 +328,7 @@ sensor:
     id: ac_output_voltage
     name: "AC output voltage"
     address: 22
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -297,6 +343,7 @@ sensor:
     id: ac_output_frequency
     name: "AC output frequency"
     address: 23
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "Hz"
@@ -313,6 +360,7 @@ sensor:
     id: inverter_temperature
     name: "Inverter Temperature"
     address: 25
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "°C"
@@ -321,12 +369,17 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+      - clamp:
+          min_value: -40
+          max_value: 150
+          ignore_out_of_range: true
 
   - platform: modbus_controller
     modbus_controller_id: growatt
     id: dc_dc_temperature
     name: "DC-DC temperature"
     address: 26
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "°C"
@@ -335,6 +388,10 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+      - clamp:
+          min_value: -40
+          max_value: 150
+          ignore_out_of_range: true
 
   # Load percent 27
   - platform: modbus_controller
@@ -342,6 +399,7 @@ sensor:
     id: load_percent
     name: "Load percent"
     address: 27
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "%"
@@ -360,6 +418,7 @@ sensor:
     id: mppt1_temperature
     name: "MPPT1 temperature"
     address: 32
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "°C"
@@ -368,6 +427,10 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+      - clamp:
+          min_value: -40
+          max_value: 150
+          ignore_out_of_range: true
 
   # Buck2_NTC 33
   - platform: modbus_controller
@@ -375,6 +438,7 @@ sensor:
     id: mppt2_temperature
     name: "MPPT2 temperature"
     address: 33
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "°C"
@@ -383,6 +447,10 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+      - clamp:
+          min_value: -40
+          max_value: 150
+          ignore_out_of_range: true
 
   # OP_Curr 34
   - platform: modbus_controller
@@ -390,6 +458,7 @@ sensor:
     id: ac_output_current
     name: "AC output current"
     address: 34
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -405,6 +474,7 @@ sensor:
     id: battery_to_inverter_current
     name: "Battery to inverter current"
     address: 35
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -420,6 +490,7 @@ sensor:
     id: ac_input_power
     name: "AC input power"
     address: 36
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "W"
@@ -432,10 +503,11 @@ sensor:
   # MaxChargeCurr: holding 34. With the BMS on CAN it is not a setting: it follows
   # what the batteries allow (seen 95, 100, 190 A within a minute) - read only.
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_slow
     id: maximum_charge_current
     name: "Maximum charge current"
     address: 34
+    reuse_previous_range: true
     register_type: holding
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -444,10 +516,11 @@ sensor:
     accuracy_decimals: 0
 
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_slow
     id: battery_type_code
     name: "Battery type code"
     address: 39
+    reuse_previous_range: true
     register_type: holding
     value_type: U_WORD
     accuracy_decimals: 0
@@ -458,6 +531,7 @@ sensor:
     id: ac_input_apparent_power
     name: "AC input apparent power"
     address: 38
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "VA"
@@ -473,6 +547,7 @@ sensor:
     id: fault_bits
     name: "Fault bits"
     address: 40
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
@@ -483,6 +558,7 @@ sensor:
     id: warning_bits
     name: "Warning bits"
     address: 41
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
@@ -492,6 +568,7 @@ sensor:
     id: fault_code
     name: "Fault code"
     address: 42
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
@@ -501,6 +578,7 @@ sensor:
     id: warning_code
     name: "Warning code"
     address: 43
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
@@ -510,16 +588,18 @@ sensor:
     id: dsp_firmware
     name: "DSP firmware"
     address: 44
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     accuracy_decimals: 0
 
   # +Epv1_today: addr 48(HI), 49(LO) - today energy from pv1+pv2 (not pv1 only)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: pv_energy_today
     name: "PV energy today"
     address: 48
+    reuse_previous_range: false
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -531,10 +611,11 @@ sensor:
 
   # +Epv1_total: addr 50(HI), 51(LO) - total energy from pv1+pv2 (not pv1 only)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: pv_energy_total
     name: "PV energy total"
     address: 50
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -543,6 +624,13 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
+      - lambda: |-
+          static float last = NAN;
+          static int rejected = 0;
+          if (!std::isnan(last) && (x < last || x > last + 50) && ++rejected < 20) return {};
+          rejected = 0;
+          last = x;
+          return x;
 
   # Epv2_today: addr 52(HI), 53(LO) - (not works for spf6000ESplus)
   # - platform: modbus_controller
@@ -563,10 +651,11 @@ sensor:
 
   # +Eac_charge_total: addr 58(HI), 59(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: ac_charge_energy_total
     name: "AC charge energy total"
     address: 58
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -575,13 +664,21 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
+      - lambda: |-
+          static float last = NAN;
+          static int rejected = 0;
+          if (!std::isnan(last) && (x < last || x > last + 50) && ++rejected < 20) return {};
+          rejected = 0;
+          last = x;
+          return x;
 
   # +Ebat_discharge_today: addr 60(HI), 61(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: battery_discharge_energy_today
     name: "Battery discharge energy today"
     address: 60
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -593,10 +690,11 @@ sensor:
 
   # +Ebat_discharge_total: addr 62(HI), 63(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: battery_discharge_energy_total
     name: "Battery discharge energy total"
     address: 62
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -605,13 +703,21 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
+      - lambda: |-
+          static float last = NAN;
+          static int rejected = 0;
+          if (!std::isnan(last) && (x < last || x > last + 50) && ++rejected < 20) return {};
+          rejected = 0;
+          last = x;
+          return x;
 
   # +Eac_discharge_today: addr 64(HI), 65(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: ac_discharge_energy_today
     name: "AC discharge energy today"
     address: 64
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -623,10 +729,11 @@ sensor:
 
   # +Eac_discharge_total: addr 66(HI), 67(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: ac_discharge_energy_total
     name: "AC discharge energy total"
     address: 66
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -635,13 +742,21 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
+      - lambda: |-
+          static float last = NAN;
+          static int rejected = 0;
+          if (!std::isnan(last) && (x < last || x > last + 50) && ++rejected < 20) return {};
+          rejected = 0;
+          last = x;
+          return x;
 
   # ACChrCurr: addr 68 - AC Charging Battery Current (need test)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: ac_charging_battery_current
     name: "AC Charging Battery Current"
     address: 68
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -655,10 +770,11 @@ sensor:
   # AC_DischrVA: addr 71(HI), 72(LO) - (for on-grid model?)
   # +Bat_DischrWatt: addr 73(HI), 74(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: battery_discharging_power
     name: "Battery discharging power"
     address: 73
+    reuse_previous_range: true
     register_type: read
     value_type: S_DWORD
     unit_of_measurement: "W"
@@ -670,10 +786,11 @@ sensor:
 
   # +Bat_DischrVA: addr 75(HI), 76(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: battery_discharging_apparent_power
     name: "Battery discharging apparent power"
     address: 75
+    reuse_previous_range: true
     register_type: read
     value_type: S_DWORD
     unit_of_measurement: "VA"
@@ -685,10 +802,11 @@ sensor:
 
   # +Battery power: addr 77(HI), 78(LO)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: battery_power
     name: "Battery power"
     address: 77
+    reuse_previous_range: true
     register_type: read
     value_type: S_DWORD
     unit_of_measurement: "W"
@@ -703,10 +821,11 @@ sensor:
 
   # +MpptFanSpeed: addr 81
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: mppt_fan_speed
     name: "MPPT fan speed"
     address: 81
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "%"
@@ -717,10 +836,11 @@ sensor:
 
   # +InvFanSpeed: addr 82
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: inv_fan_speed
     name: "Fan speed"
     address: 82
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "%"
@@ -731,10 +851,11 @@ sensor:
 
   # +TotalChgCurr: addr 83
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: total_charge_current
     name: "Total charge current"
     address: 83
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -746,10 +867,11 @@ sensor:
 
   # +TotalDisChgCurr: addr 84
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: total_discharge_current
     name: "Total discharge current"
     address: 84
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "A"
@@ -761,10 +883,11 @@ sensor:
 
   # Eop_dischrToday: addr 85(HI), 86(LO) - (need test)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: discharge_energy_today
     name: "Discharge energy today"
     address: 85
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -776,10 +899,11 @@ sensor:
 
   # Eop_dischrTotal: addr 87(HI), 88(LO) - (need test)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: discharge_energy_total
     name: "Discharge energy total"
     address: 87
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -788,14 +912,22 @@ sensor:
     accuracy_decimals: 2
     filters:
       - multiply: 0.1
+      - lambda: |-
+          static float last = NAN;
+          static int rejected = 0;
+          if (!std::isnan(last) && (x < last || x > last + 50) && ++rejected < 20) return {};
+          rejected = 0;
+          last = x;
+          return x;
 
   # Generator: input 92-97 by the off-grid protocol V0.26 (EGen today/total, power, voltage).
   # The layout holds here: "today" read 3.5 kWh right after the 38-minute run of 2026-12-12.
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: generator_energy_today
     name: "Generator energy today"
     address: 92
+    reuse_previous_range: false
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -806,10 +938,11 @@ sensor:
       - multiply: 0.1
 
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: generator_energy_total
     name: "Generator energy total"
     address: 94
+    reuse_previous_range: true
     register_type: read
     value_type: U_DWORD
     unit_of_measurement: "kWh"
@@ -818,12 +951,20 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+      - lambda: |-
+          static float last = NAN;
+          static int rejected = 0;
+          if (!std::isnan(last) && (x < last || x > last + 50) && ++rejected < 20) return {};
+          rejected = 0;
+          last = x;
+          return x;
 
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: generator_power
     name: "Generator power"
     address: 96
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "W"
@@ -833,11 +974,11 @@ sensor:
 
   # its own request: if the inverter does not know 97, the block 92-96 still answers
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_mid
     id: generator_voltage
     name: "Generator voltage"
     address: 97
-    reuse_previous_range: false
+    reuse_previous_range: true
     register_type: read
     value_type: U_WORD
     unit_of_measurement: "V"
@@ -869,13 +1010,240 @@ sensor:
 
 # The three mode settings are selects: each shows what the register holds and
 # writes it when changed (holding 1, 2, 8; names as in Growatt's off-grid protocol).
+  # ---- Holding registers that are only looked at (growatt_slow, two joined reads: 0-50 and 97-108) ----
+  # Output enable: holding 0 (0x0000 output enabled, 0x0100 disabled). Never written from here.
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_output_enable
+    address: 0
+    reuse_previous_range: false
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  # Holding 3-6: by the protocol the hours of programs 50 (AC output time) and 49 (utility charging time);
+  # they read 1, 0, 0, 0 here with both programs believed at their default, so the coding is not confirmed.
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Holding register 3"
+    address: 3
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    entity_category: diagnostic
+    accuracy_decimals: 0
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Holding register 4"
+    address: 4
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    entity_category: diagnostic
+    accuracy_decimals: 0
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Holding register 5"
+    address: 5
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    entity_category: diagnostic
+    accuracy_decimals: 0
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Holding register 6"
+    address: 6
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    entity_category: diagnostic
+    accuracy_decimals: 0
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_fw_9
+    address: 9
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_fw_10
+    address: 10
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_fw_11
+    address: 11
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_fw_12
+    address: 12
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_fw_13
+    address: 13
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_fw_14
+    address: 14
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  # Program 08 output voltage (0 = 208 V, 1 = 230 V) and 09 frequency (0 = 50 Hz, 1 = 60 Hz): standby only
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_output_voltage_code
+    address: 18
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_output_frequency_code
+    address: 19
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  # Program 28: the inverter's Modbus address. Changing it would cut this board off.
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Modbus address"
+    address: 30
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    entity_category: diagnostic
+    accuracy_decimals: 0
+  # Programs 19 and 20: with a lithium BMS on CAN the BMS sets them
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Bulk charge voltage"
+    address: 35
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    name: "Float charge voltage"
+    address: 36
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    unit_of_measurement: "V"
+    device_class: voltage
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_clock_year
+    address: 45
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_clock_month
+    address: 46
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_clock_day
+    address: 47
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_clock_hour
+    address: 48
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_clock_minute
+    address: 49
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_clock_second
+    address: 50
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  # Program 04 power saving (0 = off): with it on the inverter drops its output at a very low load
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_power_saving
+    address: 97
+    reuse_previous_range: false
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  # Program 36: the BMS protocol (L01-L50 RS485, L51-L99 CAN)
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_bms_protocol
+    address: 106
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+  # Program 43: equalization (0 = off; flooded and user-defined batteries only)
+  - platform: modbus_controller
+    modbus_controller_id: growatt_slow
+    id: h_equalization
+    address: 108
+    reuse_previous_range: true
+    register_type: holding
+    value_type: U_WORD
+    internal: true
+
 select:
   # BuzzerEN: holding 22 - the inverter's beeper (1 enable, 0 disable)
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: buzzer
     name: "Buzzer"
     address: 22
+    reuse_previous_range: false
     value_type: U_WORD
     use_write_multiple: true
     entity_category: config
@@ -886,11 +1254,12 @@ select:
 
   # OutputConfig: 0 BAT first, 1 PV first, 2 UTI first, 3 PV&UTI first
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: ac_output_source
     name: "AC output source mode"
     icon: "mdi:transmission-tower-export"
     address: 1
+    reuse_previous_range: false
     value_type: U_WORD
     use_write_multiple: true
     optionsmap:
@@ -901,11 +1270,12 @@ select:
 
   # ChargeConfig: 0 PV first, 1 PV&UTI, 2 PV only
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: charge_source
     name: "Charge source"
     icon: "mdi:battery-charging"
     address: 2
+    reuse_previous_range: false
     value_type: U_WORD
     use_write_multiple: true
     optionsmap:
@@ -915,11 +1285,12 @@ select:
 
   # ACInModel: 0 APL (90-280 V), 1 UPS (170-280 V), 2 GEN
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: ac_input_model
     name: "AC input model"
     icon: "mdi:transmission-tower-import"
     address: 8
+    reuse_previous_range: false
     value_type: U_WORD
     use_write_multiple: true
     optionsmap:
@@ -927,13 +1298,71 @@ select:
       "UPS": 1
       "Generator": 2
 
+  # Program 06: restart after an overload. Protocol: 0 yes, 1 no, 2 switch to the utility. Read 0 on 2026-12-19.
+  - platform: modbus_controller
+    modbus_controller_id: growatt_set
+    name: "Overload restart"
+    address: 20
+    reuse_previous_range: false
+    value_type: U_WORD
+    use_write_multiple: true
+    entity_category: config
+    icon: "mdi:restart-alert"
+    optionsmap:
+      "Restart": 0
+      "No restart": 1
+      "Switch to utility": 2
+
+  # Program 07: restart after an over-temperature. Protocol: 0 yes, 1 no. Read 1 on 2026-12-19.
+  - platform: modbus_controller
+    modbus_controller_id: growatt_set
+    name: "Overtemperature restart"
+    address: 21
+    reuse_previous_range: false
+    value_type: U_WORD
+    use_write_multiple: true
+    entity_category: config
+    icon: "mdi:thermometer-alert"
+    optionsmap:
+      "Restart": 0
+      "No restart": 1
+
+  # Program 18: overload bypass - in battery mode go over to the line on an overload. Read 0 (the default).
+  - platform: modbus_controller
+    modbus_controller_id: growatt_set
+    name: "Overload bypass"
+    address: 96
+    reuse_previous_range: false
+    value_type: U_WORD
+    use_write_multiple: true
+    entity_category: config
+    icon: "mdi:transit-detour"
+    optionsmap:
+      "Disabled": 0
+      "Enabled": 1
+
+  # Program 17: beeps while the primary source is interrupted. Read 1 (the default, on).
+  - platform: modbus_controller
+    modbus_controller_id: growatt_set
+    name: "Beep on source loss"
+    address: 107
+    reuse_previous_range: false
+    value_type: U_WORD
+    use_write_multiple: true
+    entity_category: config
+    icon: "mdi:bell-alert-outline"
+    optionsmap:
+      "Off": 0
+      "On": 1
+
 number:
   # MaxGenChgCurr: holding 83 - the limit that applies on the generator, not register 38
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: maximum_generator_charge_current
     name: "Maximum generator charge current"
     address: 83
+    reuse_previous_range: false
     register_type: holding
     value_type: U_WORD
     use_write_multiple: true
@@ -944,26 +1373,28 @@ number:
     step: 5
 
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: battery_to_mains_working_point
     name: "Battery to mains working point"
     address: 37
+    reuse_previous_range: false
     register_type: holding
     value_type: U_WORD
     unit_of_measurement: "%"
     icon: "mdi:battery-arrow-down"
     multiply: 10
-    min_value: 5
-    max_value: 100
+    min_value: 6   # program 12 with a lithium battery: 6-95 %
+    max_value: 95
     step: 1
     mode: slider
     use_write_multiple: true
 
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: maximum_ac_charge_current
     name: "Maximum AC charge current"
     address: 38
+    reuse_previous_range: false
     register_type: holding
     value_type: U_WORD
     use_write_multiple: true
@@ -974,16 +1405,17 @@ number:
     step: 5
 
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: mains_to_battery_operating_point
     name: "Mains to battery operating point"
     address: 95
+    reuse_previous_range: false
     register_type: holding
     value_type: U_WORD
     unit_of_measurement: "%"
     icon: "mdi:battery-arrow-up"
     multiply: 10
-    min_value: 5
+    min_value: 10  # program 13 with a lithium battery: 10-100 %
     max_value: 100
     step: 1
     mode: slider
@@ -992,10 +1424,11 @@ number:
   # wBatLowCutOff: holding 82 - the battery cut-off point. Read before any write: the protocol gives no
   # scale; registers 37 and 95 store percent x10 here, and this is taken to be the same (check the value).
   - platform: modbus_controller
-    modbus_controller_id: growatt
+    modbus_controller_id: growatt_set
     id: battery_cut_off_point
     name: "Battery cut-off point"
     address: 82
+    reuse_previous_range: false
     register_type: holding
     value_type: U_WORD
     unit_of_measurement: "%"
@@ -1012,3 +1445,286 @@ number:
   # ParaChgCurr: addr 90 (duplicate?)
 
   # ParaDischgCurr: addr 91 - Total paralleling discharge current
+
+text_sensor:
+  # Program 05
+  - platform: template
+    name: "Battery type"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(battery_type_code).state)) return {};
+      static const char *const NAMES[] = {"AGM", "Flooded", "User-Defined", "Lithium", "User-Defined 2"};
+      int v = (int) id(battery_type_code).state;
+      if (v >= 0 && v <= 4) return std::string(NAMES[v]);
+      return str_sprintf("code %d", v);
+  # Program 04
+  - platform: template
+    name: "Power saving mode"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_power_saving).state)) return {};
+      return std::string(id(h_power_saving).state == 0 ? "Disabled" : "Enabled");
+  # Program 08
+  - platform: template
+    name: "Output voltage setting"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_output_voltage_code).state)) return {};
+      int v = (int) id(h_output_voltage_code).state;
+      if (v == 0) return std::string("208 V");
+      if (v == 1) return std::string("230 V");
+      return str_sprintf("code %d", v);
+  # Program 09
+  - platform: template
+    name: "Output frequency setting"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_output_frequency_code).state)) return {};
+      int v = (int) id(h_output_frequency_code).state;
+      if (v == 0) return std::string("50 Hz");
+      if (v == 1) return std::string("60 Hz");
+      return str_sprintf("code %d", v);
+  # Program 36
+  - platform: template
+    name: "BMS protocol"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_bms_protocol).state)) return {};
+      int v = (int) id(h_bms_protocol).state;
+      return str_sprintf("L%02d (%s)", v, v >= 51 ? "CAN" : "RS485");
+  # Program 43
+  - platform: template
+    name: "Battery equalization"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_equalization).state)) return {};
+      return std::string(id(h_equalization).state == 0 ? "Disabled" : "Enabled");
+  # Holding 0
+  - platform: template
+    name: "AC output"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_output_enable).state)) return {};
+      return std::string(((int) id(h_output_enable).state & 0x0100) ? "Disabled" : "Enabled");
+  # Programs 37-42
+  - platform: template
+    name: "Inverter clock"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (std::isnan(id(h_clock_year).state) || std::isnan(id(h_clock_second).state)) return {};
+      return str_sprintf("%04d-%02d-%02d %02d:%02d", (int) id(h_clock_year).state, (int) id(h_clock_month).state,
+                         (int) id(h_clock_day).state, (int) id(h_clock_hour).state, (int) id(h_clock_minute).state);
+  # Holding 9-14: two version strings, three registers of two characters each
+  - platform: template
+    name: "Inverter firmware"
+    entity_category: diagnostic
+    update_interval: 300s
+    lambda: |-
+      float r[6] = {id(h_fw_9).state, id(h_fw_10).state, id(h_fw_11).state, id(h_fw_12).state, id(h_fw_13).state, id(h_fw_14).state};
+      std::string s;
+      for (int i = 0; i < 6; i++) {
+        if (std::isnan(r[i])) return {};
+        uint16_t w = (uint16_t) r[i];
+        char hi = (char) (w >> 8), lo = (char) (w & 0xFF);
+        if (hi >= 32 && hi < 127) s += hi;
+        if (lo >= 32 && lo < 127) s += lo;
+        if (i == 2) s += " / ";
+      }
+      return s;
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+script:
+  # after a write: read the settings again, so a value the inverter did not take does not stand for two minutes
+  - id: reread_settings
+    mode: restart
+    then:
+      - delay: 2s
+      - component.update: growatt_set
+      - component.update: growatt_slow
+
+globals:
+  - id: probe_t0
+    type: uint32_t
+    initial_value: '0'
+
+button:
+  # Programs 37-42: the inverter's clock from Home Assistant's time (holding 45-50: year, month, day, hour, minute, second)
+  - platform: template
+    name: "Set inverter clock"
+    entity_category: config
+    icon: "mdi:clock-check-outline"
+    on_press:
+      - if:
+          condition:
+            lambda: 'return id(ha_time).now().is_valid();'
+          then:
+            - modbus_client.write_multiple_registers:
+                address: 1
+                start_address: 45
+                values: !lambda |-
+                  auto t = id(ha_time).now();
+                  return std::vector<uint16_t>{(uint16_t) t.year, (uint16_t) t.month, (uint16_t) t.day_of_month,
+                                               (uint16_t) t.hour, (uint16_t) t.minute, (uint16_t) t.second};
+                on_response:
+                  then:
+                    - script.execute: reread_settings
+                on_error:
+                  then:
+                    - lambda: 'ESP_LOGW("clock", "the inverter refused the clock: exception 0x%02X", (uint8_t) exception_code);'
+  # Read-only probes: press one and the board logs that span of registers and how long the answer took. Nothing is
+  # written. For finding a setting's register: change it on the inverter's display, press, compare.
+  - platform: template
+    name: "Probe holding 0-44"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(probe_t0) = millis();'
+      - modbus_client.read_holding_registers:
+          address: 1
+          start_address: 0
+          count: 45
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("probe", "holding 0-44: %u registers, %u ms after the press", (unsigned) values.size(), (unsigned) (millis() - id(probe_t0)));
+                  for (size_t i = 0; i < values.size(); i += 15) {
+                    std::string s;
+                    for (size_t j = i; j < i + 15 && j < values.size(); j++) s += str_sprintf("%u ", values[j]);
+                    ESP_LOGI("probe", "holding %u: %s", (unsigned) (0 + i), s.c_str());
+                  }
+          on_error:
+            then:
+              - lambda: 'ESP_LOGW("probe", "holding 0-44: exception 0x%02X, %u ms", (uint8_t) exception_code, (unsigned) (millis() - id(probe_t0)));'
+          on_no_response: !lambda |-
+            ESP_LOGW("probe", "holding 0-44: no response, %u ms", (unsigned) (millis() - id(probe_t0)));
+            return false;
+  - platform: template
+    name: "Probe holding 45-89"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(probe_t0) = millis();'
+      - modbus_client.read_holding_registers:
+          address: 1
+          start_address: 45
+          count: 45
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("probe", "holding 45-89: %u registers, %u ms after the press", (unsigned) values.size(), (unsigned) (millis() - id(probe_t0)));
+                  for (size_t i = 0; i < values.size(); i += 15) {
+                    std::string s;
+                    for (size_t j = i; j < i + 15 && j < values.size(); j++) s += str_sprintf("%u ", values[j]);
+                    ESP_LOGI("probe", "holding %u: %s", (unsigned) (45 + i), s.c_str());
+                  }
+          on_error:
+            then:
+              - lambda: 'ESP_LOGW("probe", "holding 45-89: exception 0x%02X, %u ms", (uint8_t) exception_code, (unsigned) (millis() - id(probe_t0)));'
+          on_no_response: !lambda |-
+            ESP_LOGW("probe", "holding 45-89: no response, %u ms", (unsigned) (millis() - id(probe_t0)));
+            return false;
+  - platform: template
+    name: "Probe holding 90-134"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(probe_t0) = millis();'
+      - modbus_client.read_holding_registers:
+          address: 1
+          start_address: 90
+          count: 45
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("probe", "holding 90-134: %u registers, %u ms after the press", (unsigned) values.size(), (unsigned) (millis() - id(probe_t0)));
+                  for (size_t i = 0; i < values.size(); i += 15) {
+                    std::string s;
+                    for (size_t j = i; j < i + 15 && j < values.size(); j++) s += str_sprintf("%u ", values[j]);
+                    ESP_LOGI("probe", "holding %u: %s", (unsigned) (90 + i), s.c_str());
+                  }
+          on_error:
+            then:
+              - lambda: 'ESP_LOGW("probe", "holding 90-134: exception 0x%02X, %u ms", (uint8_t) exception_code, (unsigned) (millis() - id(probe_t0)));'
+          on_no_response: !lambda |-
+            ESP_LOGW("probe", "holding 90-134: no response, %u ms", (unsigned) (millis() - id(probe_t0)));
+            return false;
+  - platform: template
+    name: "Probe input 0-44"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(probe_t0) = millis();'
+      - modbus_client.read_input_registers:
+          address: 1
+          start_address: 0
+          count: 45
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("probe", "input 0-44: %u registers, %u ms after the press", (unsigned) values.size(), (unsigned) (millis() - id(probe_t0)));
+                  for (size_t i = 0; i < values.size(); i += 15) {
+                    std::string s;
+                    for (size_t j = i; j < i + 15 && j < values.size(); j++) s += str_sprintf("%u ", values[j]);
+                    ESP_LOGI("probe", "input %u: %s", (unsigned) (0 + i), s.c_str());
+                  }
+          on_error:
+            then:
+              - lambda: 'ESP_LOGW("probe", "input 0-44: exception 0x%02X, %u ms", (uint8_t) exception_code, (unsigned) (millis() - id(probe_t0)));'
+          on_no_response: !lambda |-
+            ESP_LOGW("probe", "input 0-44: no response, %u ms", (unsigned) (millis() - id(probe_t0)));
+            return false;
+  - platform: template
+    name: "Probe input 45-89"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(probe_t0) = millis();'
+      - modbus_client.read_input_registers:
+          address: 1
+          start_address: 45
+          count: 45
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("probe", "input 45-89: %u registers, %u ms after the press", (unsigned) values.size(), (unsigned) (millis() - id(probe_t0)));
+                  for (size_t i = 0; i < values.size(); i += 15) {
+                    std::string s;
+                    for (size_t j = i; j < i + 15 && j < values.size(); j++) s += str_sprintf("%u ", values[j]);
+                    ESP_LOGI("probe", "input %u: %s", (unsigned) (45 + i), s.c_str());
+                  }
+          on_error:
+            then:
+              - lambda: 'ESP_LOGW("probe", "input 45-89: exception 0x%02X, %u ms", (uint8_t) exception_code, (unsigned) (millis() - id(probe_t0)));'
+          on_no_response: !lambda |-
+            ESP_LOGW("probe", "input 45-89: no response, %u ms", (unsigned) (millis() - id(probe_t0)));
+            return false;
+  - platform: template
+    name: "Probe input 90-134"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(probe_t0) = millis();'
+      - modbus_client.read_input_registers:
+          address: 1
+          start_address: 90
+          count: 45
+          on_response:
+            then:
+              - lambda: |-
+                  ESP_LOGI("probe", "input 90-134: %u registers, %u ms after the press", (unsigned) values.size(), (unsigned) (millis() - id(probe_t0)));
+                  for (size_t i = 0; i < values.size(); i += 15) {
+                    std::string s;
+                    for (size_t j = i; j < i + 15 && j < values.size(); j++) s += str_sprintf("%u ", values[j]);
+                    ESP_LOGI("probe", "input %u: %s", (unsigned) (90 + i), s.c_str());
+                  }
+          on_error:
+            then:
+              - lambda: 'ESP_LOGW("probe", "input 90-134: exception 0x%02X, %u ms", (uint8_t) exception_code, (unsigned) (millis() - id(probe_t0)));'
+          on_no_response: !lambda |-
+            ESP_LOGW("probe", "input 90-134: no response, %u ms", (unsigned) (millis() - id(probe_t0)));
+            return false;

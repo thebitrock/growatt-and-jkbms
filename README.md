@@ -7,7 +7,7 @@ RS485 Base** talking Modbus RTU:
 
 | Folder | Device | Reads | Can change |
 |---|---|---|---|
-| [`growatt/`](growatt/) | Growatt **SPF 6000 ES Plus** off-grid inverter | 54 values: PV, battery, grid input, output, generator, energy, faults | 9 settings: output and charge priority, AC input mode, battery/mains switch points, AC and generator charge current, battery cut-off, buzzer |
+| [`growatt/`](growatt/) | Growatt **SPF 6000 ES Plus** off-grid inverter | about 60 values: PV, battery, grid input, output, generator, energy, faults, the inverter's settings | 13 settings of the inverter's display menu (output and charge priority, AC input mode, switch points, charge currents, cut-off, restarts, beeps) and its clock |
 | [`jk-bms/`](jk-bms/) | **JK-PB** BMS (JK-PB2A16S20P), the host pack of a parallel set | 70 values: cells, current, temperatures, SOC, alarms, settings | 28 protection settings and the charge, discharge and balance switches |
 
 Each folder has its own detailed README, in English and in Ukrainian: wiring, install,
